@@ -1,0 +1,30 @@
+# Host-side Python tooling for the pqc-cortexm-bench workbench.
+#
+# Install once into a virtual environment:
+#   python -m venv .venv
+#   . .venv/bin/activate            # Windows: .venv\Scripts\activate
+#   pip install -r requirements.txt
+#
+# SCOPE: this covers HOST tooling only - the west meta-tool, serial capture of
+# the on-device CSV output, and results analysis/plots. Zephyr's own build
+# dependencies are a separate set, installed AFTER `west update` via:
+#   pip install -r zephyr/scripts/requirements.txt
+
+# --- Zephyr / west build + flash meta-tool ---
+west>=1.2
+
+# --- Serial capture of the on-device CSV bench output (import name: `serial`) ---
+pyserial>=3.5
+
+# --- Results analysis + figures (cycles / RAM / Flash / energy tables and plots) ---
+numpy>=1.24
+pandas>=2.0
+matplotlib>=3.7
+
+# --- Optional: host-side KAT correctness oracle (O1) ---
+# liboqs-python is NOT on PyPI and needs the liboqs C library built first, so it
+# is intentionally left out of the automatic install. Add it manually when wiring
+# real NIST Known-Answer Tests:
+#   pip install git+https://github.com/open-quantum-safe/liboqs-python
+# PQClean ships .rsp KAT vectors directly, so no extra Python package is needed
+# if you validate against those instead.

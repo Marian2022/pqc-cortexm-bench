@@ -13,6 +13,16 @@ twister-out.*/
 # workspace topdir, but ignore it defensively in case someone inits in-tree)
 .west/
 
+# west-pulled upstream projects that land in-tree when this repo is used as the
+# workspace topdir. These are pinned by west.yml and fetched by `west update` -
+# never commit them (HARD RULE: my code is only pqc-cortexm-bench + modules/pqm4_glue).
+/zephyr/
+/pqm4/
+/bootloader/
+/tools/
+/modules/*
+!/modules/pqm4_glue/
+
 # CMake / Ninja scratch
 CMakeCache.txt
 CMakeFiles/

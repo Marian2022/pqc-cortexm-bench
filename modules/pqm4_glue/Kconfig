@@ -1,0 +1,20 @@
+# pqm4_glue module options.
+#
+# Scheme selection is driven by the CMake cache var SCHEME (see CMakeLists.txt),
+# not Kconfig, so one build command picks the algorithm+level per image:
+#   west build -b nucleo_h753zi pqc-cortexm-bench -- -DSCHEME=ml-kem-768
+#
+# This Kconfig only carries build-tuning knobs.
+
+config PQM4_GLUE
+	bool
+	default y
+	help
+	  Glue that compiles selected pqm4 sources with a Zephyr-native HAL.
+
+config PQM4_GLUE_FORCE_PORTABLE_C
+	bool "Use pqm4 portable C (clean/ref) instead of Cortex-M4 assembly"
+	default n
+	help
+	  Fallback for any scheme whose M4 assembly fails to assemble on M7.
+	  Slower; benchmark numbers will not match published M4 figures.

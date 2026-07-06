@@ -1,0 +1,45 @@
+# T2 (workspace / star) manifest.
+# This repo (pqc-cortexm-bench) is the manifest repo and holds ALL of my code.
+# Zephyr and pqm4 are pulled UNTOUCHED as pinned upstream projects (siblings in the west topdir).
+#
+#   west init -l pqc-cortexm-bench  # run from the workspace parent dir (use a dedicated dir in WSL)
+#   west update
+#
+# The in-repo glue module (modules/pqm4_glue) is registered via ZEPHYR_EXTRA_MODULES in
+# CMakeLists.txt, so no edits to zephyr/ are needed.
+#
+# HARD RULE: never edit ../zephyr or ../pqm4. All changes live in this repo.
+manifest:
+  version: "0.13"
+
+  remotes:
+    - name: zephyrproject-rtos
+      url-base: https://github.com/zephyrproject-rtos
+    - name: mupq
+      url-base: https://github.com/mupq
+
+  projects:
+    # --- Zephyr, pinned. `import` pulls Zephyr's own required modules (hal_stm32,
+    #     cmsis, mbedtls, ...) at the versions Zephyr itself pins. Untouched. ---
+    - name: zephyr
+      remote: zephyrproject-rtos
+      revision: v4.4.0          # pin to a tag you validate; bump deliberately
+      import:
+        # Only pull the modules this project actually needs (keeps the tree small).
+        name-allowlist:
+          - cmsis
+          - hal_stm32
+          - mbedtls
+          - segger            # RTT (optional console/output backend)
+
+    # --- pqm4, pinned. Plain source project (NOT a Zephyr module); modules/pqm4_glue
+    #     compiles selected files out of it. Untouched.
+    #     submodules: true pulls pqm4's sub-repos (mupq common sources + test vectors,
+    #     hal). We ignore pqm4's libopencm3 bare-metal HAL - pqm4_glue replaces it. ---
+    - name: pqm4
+      remote: mupq
+      revision: master          # replace with a specific commit SHA once validated
+      submodules: true
+
+  self:
+    path: pqc-cortexm-bench

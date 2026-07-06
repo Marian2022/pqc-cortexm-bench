@@ -1,0 +1,6 @@
+# Registers pqm4_glue as a Zephyr module. Discovered via ZEPHYR_EXTRA_MODULES
+# (set in ../../CMakeLists.txt) so zephyr/ itself is never edited.
+name: pqm4_glue
+build:
+  cmake: .
+  kconfig: Kconfig

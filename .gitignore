@@ -1,0 +1,47 @@
+# --- Zephyr / west build output ---
+build/
+build-*/
+twister-out/
+twister-out.*/
+*.hex
+*.bin
+*.elf
+*.map
+*.lst
+
+# west workspace metadata (this repo is the manifest repo; .west lives in the
+# workspace topdir, but ignore it defensively in case someone inits in-tree)
+.west/
+
+# CMake / Ninja scratch
+CMakeCache.txt
+CMakeFiles/
+cmake_install.cmake
+compile_commands.json
+.ninja_deps
+.ninja_log
+
+# --- Benchmark artifacts (generated on-device output captured on host) ---
+results/
+*.csv
+!src/kat/**/*.csv        # keep any checked-in KAT vector CSVs
+
+# --- Python (host-side KAT generation / serial capture scripts) ---
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+env/
+*.egg-info/
+
+# --- Editors / OS ---
+.vscode/
+.idea/
+*.swp
+*~
+.DS_Store
+Thumbs.db
+
+# --- Toolchain / logs ---
+*.log
+openocd.log

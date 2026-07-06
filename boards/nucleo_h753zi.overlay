@@ -1,0 +1,20 @@
+/*
+ * NUCLEO-H753ZI overlay.
+ *
+ * The upstream board already wires USART3 to the ST-Link VCP as zephyr,console.
+ * This overlay is the place to add a benchmark trigger GPIO (toggled HIGH around
+ * each measured op) for later PPK2 energy capture + ChipWhisperer side-channel.
+ * Kept as a named alias so bench.c can resolve it via DT.
+ */
+
+/ {
+	aliases {
+		bench-trigger = &bench_trigger;
+	};
+
+	bench_trigger: bench-trigger {
+		compatible = "gpio-leds";
+		/* PC8 on CN8 - free header pin, adjust to your wiring. */
+		gpios = <&gpioc 8 GPIO_ACTIVE_HIGH>;
+	};
+};

@@ -15,6 +15,7 @@
 #define PQC_KIND_SIGN  2
 #define PQC_KIND_RSA   3
 #define PQC_KIND_ECDSA 4
+#define PQC_KIND_LEDS  5   /* board bring-up: LED light play, no crypto */
 
 /*
  * Upper bounds for statically-sized app buffers, so main.c doesn't need the
@@ -50,7 +51,20 @@ int pqc_sign_sign(uint8_t *sig, size_t *siglen, const uint8_t *m, size_t mlen,
 int pqc_sign_verify(const uint8_t *sig, size_t siglen, const uint8_t *m,
 		    size_t mlen, const uint8_t *pk);
 
-/* On-device KAT self-test vs the host-generated expected vector. 0 = pass. */
+/* Functional round-trip self-test (Phase A), no deterministic RNG required.
+ * KEM: keypair -> enc -> dec, shared secrets must match.
+ * SIGN: keypair -> sign -> verify(accept), then tamper -> verify(reject).
+ * Returns 0 on pass, or a nonzero code identifying the failing step. */
+int pqc_selftest(void);
+
+/* On-device KAT self-test vs the host-generated expected vector (Phase B,
+ * requires CONFIG_PQM4_GLUE_KAT). 0 = pass. Weak stub returns 0 until wired. */
 int pqc_kat_selftest(void);
+
+/* On-device OFFICIAL NIST KAT: feeds the ACVP d||z / m seeds through our
+ * randombytes and byte-compares crypto_kem_* output against NIST's expected
+ * ek/dk/c/K (requires CONFIG_PQM4_GLUE_NISTKAT, ml-kem-768). Returns the number
+ * of mismatched fields (0 = PASS); negative on a call failure. Weak stub -> 0. */
+int pqc_nistkat_selftest(void);
 
 #endif /* COMPARE_PQC_PQC_API_H_ */

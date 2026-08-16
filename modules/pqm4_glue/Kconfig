@@ -12,9 +12,36 @@ config PQM4_GLUE
 	help
 	  Glue that compiles selected pqm4 sources with a Zephyr-native HAL.
 
-config PQM4_GLUE_FORCE_PORTABLE_C
-	bool "Use pqm4 portable C (clean/ref) instead of Cortex-M4 assembly"
+config PQM4_GLUE_LOWRAM
+	bool "Use pqm4 m4fstack (low-RAM) implementation instead of the speed variant"
 	default n
 	help
-	  Fallback for any scheme whose M4 assembly fails to assemble on M7.
-	  Slower; benchmark numbers will not match published M4 figures.
+	  Selects pqm4's 'm4fstack' implementation for both KEM and SIGN instead of
+	  the default speed variant (KEM 'm4fspeed', SIGN 'm4f'). m4fstack trades
+	  cycles for a much smaller peak stack - use it if a scheme (typically
+	  ML-DSA-87 keygen) overflows the main stack. Both variants are Cortex-M
+	  assembly; pqm4 ships no portable-C implementation for these schemes.
+
+config PQM4_GLUE_KAT
+	bool "Build a deterministic KAT image (fixed-seed randombytes)"
+	default n
+	help
+	  Replaces the CSPRNG randombytes() with the deterministic PRNG used by
+	  pqm4's testvectors harness (SUPERCOP 'surf', pi-digit seed), so a fixed
+	  KeyGen/Encap (or Sign) run reproduces exactly on-device. pqc_kat_selftest()
+	  then hashes the outputs and compares against the reference produced by
+	  pqm4's own `testvectors-host` on the PC. NOT for benchmarking or production
+	  - the RNG output is public and predictable.
+
+config PQM4_GLUE_NISTKAT
+	bool "Build an on-device OFFICIAL NIST KAT image (ml-kem-768 only)"
+	default n
+	depends on !PQM4_GLUE_KAT
+	help
+	  Self-contained standards-conformance check: feeds the official NIST ACVP
+	  seeds (d||z for KeyGen, m for Encaps) through a scripted randombytes and
+	  byte-compares crypto_kem_* output against NIST's expected ek/dk/c/K
+	  (embedded from usnistgov/ACVP-Server). No host toolchain, no edits to pqm4.
+	  Vectors are embedded for ml-kem-768 only; CMake errors for other SCHEMEs.
+	  Mutually exclusive with PQM4_GLUE_KAT (both replace randombytes). NOT for
+	  benchmarking or production - the RNG output is fixed and public.

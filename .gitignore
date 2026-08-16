@@ -36,6 +36,12 @@ results/
 *.csv
 !src/kat/**/*.csv        # keep any checked-in KAT vector CSVs
 
+# --- Generated analysis reports (regenerate with host/analyze.py) ---
+/tables/
+/figures/
+/report.md
+/latest-report.md
+
 # --- Python (host-side KAT generation / serial capture scripts) ---
 __pycache__/
 *.py[cod]

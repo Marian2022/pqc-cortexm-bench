@@ -89,7 +89,8 @@ west flash
 # read cycle/KAT output over the ST-Link VCP UART (or RTT)
 ```
 `SCHEME` selects one algorithm+level per firmware image (pqm4 convention). Valid values:
-`ml-kem-512|768|1024`, `ml-dsa-44|65|87`, `rsa-2048`, `ecdsa-p256`.
+`ml-kem-512|768|1024`, `ml-dsa-44|65|87`, `rsa-2048`, `ecdsa-p256`, `ledtest`
+(LED board bring-up, no crypto - see `src/led_play.c`).
 
 ## Conventions & gotchas
 - **ASCII-only files (HARD RULE).** Every file I own - source (`.c/.h`), build (`CMakeLists.txt`,

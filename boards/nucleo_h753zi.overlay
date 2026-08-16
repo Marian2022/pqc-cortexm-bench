@@ -8,13 +8,17 @@
  */
 
 / {
-	aliases {
-		bench-trigger = &bench_trigger;
+	/* The gpio-leds binding carries the pin on a CHILD node, not on the parent,
+	 * so the trigger is a single-child gpio-leds group aliased for bench.c. */
+	bench_triggers {
+		compatible = "gpio-leds";
+		bench_trigger: trigger_0 {
+			/* PC8 on CN8 - free header pin, adjust to your wiring. */
+			gpios = <&gpioc 8 GPIO_ACTIVE_HIGH>;
+		};
 	};
 
-	bench_trigger: bench-trigger {
-		compatible = "gpio-leds";
-		/* PC8 on CN8 - free header pin, adjust to your wiring. */
-		gpios = <&gpioc 8 GPIO_ACTIVE_HIGH>;
+	aliases {
+		bench-trigger = &bench_trigger;
 	};
 };

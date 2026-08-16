@@ -12,61 +12,133 @@ This repo is the **west manifest repo** and holds **all** project code. Zephyr a
 **untouched** as pinned upstream `west` projects. The `modules/pqm4_glue` module compiles selected
 files out of the untouched pqm4 tree and supplies a Zephyr-native HAL (RNG, DWT timing, output).
 
-> **Hard rule:** never edit `../zephyr` or `../pqm4`. All changes live in `pqc-cortexm-bench/`.
+> **Hard rule:** never edit `zephyr/` or `pqm4/`. All changes live in this repo's own files
+> (`src/`, `boards/`, `modules/pqm4_glue/`, `CMakeLists.txt`, `prj.conf`, `west.yml`).
+
+This repo is initialized **in-tree**: the repo root is also the `west` workspace topdir, so the
+pinned upstream projects are pulled as subdirectories here (all `west`-managed and `.gitignore`d).
 
 ```
-<workspace>/
-  pqc-cortexm-bench/  <- this repo (manifest)
-  zephyr/             <- pinned upstream, untouched
-  pqm4/               <- pinned upstream, untouched
-  modules/...         <- Zephyr's own modules (hal_stm32, cmsis, mbedtls), untouched
+pqc-cortexm-bench/    <- this repo == manifest repo == west topdir
+  CMakeLists.txt, prj.conf, west.yml, src/, boards/   <- my app code
+  modules/pqm4_glue/  <- my glue module (tracked)
+  zephyr/             <- pinned upstream, untouched  (west-pulled, gitignored)
+  pqm4/               <- pinned upstream, untouched  (west-pulled, gitignored)
+  modules/...         <- Zephyr's own modules (hal_stm32, cmsis, mbedtls), gitignored
+  bootloader/ tools/  <- west-pulled, gitignored
 ```
 
-## Prerequisites (WSL2 / Ubuntu recommended on Windows)
+## Prerequisites
 
-- Zephyr SDK + `west` + `cmake`, `ninja`, `dtc`, `python3` (follow Zephyr's Getting Started).
-- ST-Link tools / OpenOCD for flashing the Nucleo.
+Verified on **native Windows** with a Python virtualenv (WSL2 / Ubuntu also works - follow Zephyr's
+Getting Started there instead). Into an activated venv:
+
+- `pip install west` and this repo's host tools: `pip install -r requirements.txt`.
+- CMake + Ninja: `pip install cmake ninja` (or system installs).
+- Zephyr SDK **1.0.1** (matches `zephyr/SDK_VERSION`) - installed in step 3 below.
+- A flash tool for the on-board ST-Link: the Zephyr SDK bundles **OpenOCD** (what these docs use).
+  ST's STM32CubeProgrammer also works and is the board's default runner.
 
 ## Set up the workspace (from zero)
 
-```sh
-# 1) Create a dedicated workspace dir (NOT the Windows thesis folder) and put this repo in it.
-mkdir pqc-workspace && cd pqc-workspace
-git clone <your-fork-or-copy> pqc-cortexm-bench     # or copy this folder here
+All commands run from the **repo root** (which is the west workspace topdir). Activate the venv first.
 
-# 2) Initialize west against this repo's manifest and pull untouched zephyr + pqm4.
-west init -l pqc-cortexm-bench
+```powershell
+# 1) Initialize west in-tree against this repo's own manifest (west.yml at the root),
+#    then pull untouched zephyr + pqm4 (with submodules) into subdirectories here.
+west init -l .
 west update
-west zephyr-export
 
-# 3) Confirm the upstream trees are pristine.
+# 2) Install Zephyr's OWN Python build deps (jsonschema, pyelftools, ...), now that zephyr/ exists.
+#    This is separate from requirements.txt and only possible after `west update`.
+pip install -r zephyr/scripts/requirements.txt
+
+# 3) Install the matching ARM toolchain (Zephyr SDK 1.0.1, ARM only, ~1 GB).
+west sdk install -t arm-zephyr-eabi
+
+# 4) Confirm the upstream trees are pristine (hard rule).
 git -C zephyr status && git -C pqm4 status          # must show no changes
 ```
 
+> `west sdk install` downloads from `release-assets.githubusercontent.com` (a CDN host distinct from
+> github.com); a DNS/proxy that only allows github.com will fail there.
+
 ## Build, flash, benchmark
 
-One firmware image = one scheme (selected via `-DSCHEME`, pqm4 convention):
+One firmware image = one scheme (selected via `-DSCHEME`, pqm4 convention). Run from the repo root;
+the app source dir is the current directory (`.`). `-p` forces a pristine rebuild - always use it
+when changing `-DSCHEME`.
 
-```sh
+```powershell
+# Board bring-up smoke test (no crypto): light play across LD1 green / LD2 yellow / LD3 red.
+# Flash this FIRST on a fresh board - if the LEDs dance, the toolchain, flash, clock tree, and
+# scheduler all work, so bench numbers can be trusted.
+west build -b nucleo_h753zi . -p -- -DSCHEME=ledtest
+
 # PQC - ML-KEM / ML-DSA at any level
-west build -b nucleo_h753zi pqc-cortexm-bench -- -DSCHEME=ml-kem-768
-west flash
+west build -b nucleo_h753zi . -p -- -DSCHEME=ml-kem-768
 
-# Classical baselines
-west build -b nucleo_h753zi pqc-cortexm-bench -p -- -DSCHEME=rsa-2048
-west build -b nucleo_h753zi pqc-cortexm-bench -p -- -DSCHEME=ecdsa-p256
+# Flash (SDK-bundled OpenOCD). Plain `west flash` uses the board default runner
+# (stm32cubeprogrammer), which needs STM32CubeProgrammer installed.
+west flash --runner openocd
 ```
 
-Valid `SCHEME`: `ml-kem-512|768|1024`, `ml-dsa-44|65|87`, `rsa-2048`, `ecdsa-p256`.
+Valid `SCHEME`: `ledtest`, `ml-kem-512|768|1024`, `ml-dsa-44|65|87`, `rsa-2048`, `ecdsa-p256`.
+(`rsa-2048` / `ecdsa-p256` do not build yet - see First-build caveats.)
 
-Results stream over the ST-Link VCP UART as CSV:
+Each crypto image self-tests before benchmarking and prints `SELFTEST PASS/FAIL` (see O1 below).
+Bench results then stream over the ST-Link VCP UART as a self-describing CSV - every row carries
+the clock, cache and silicon state it was measured under, so a row is reproducible on its own:
 
 ```
-scheme,op,iters,cyc_median,cyc_min,cyc_max,stack_bytes,rc
-ml-kem-768,keygen,100,...
+# board: cpu=480000000 Hz icache=1(cfg 1) dcache=1(cfg 1) flash_ws=2 dev=0x450 rev=0x2003
+kind,scheme,op,cpu_hz,icache,dcache,flash_ws,rev,iters,min,mean,p50,p95,p99,max,cv_ppm,first,stack,rc
+OP,ml-kem-768,keygen,480000000,1,1,2,8195,100,519140,521489,520377,...,6696,0
 ```
 
-Capture with any serial terminal (115200 8N1) or `pyserial` into `results/data.csv`.
+Read the VCP (115200 8N1) with the VS Code **Serial Monitor** extension
+(`ms-vscode.vscode-serial-monitor`) or `python -m serial.tools.miniterm <COMx> 115200`. The VCP and
+the SWD flash channel are independent, so you can keep the monitor open across `west flash`. For
+anything beyond a single image, use the host tooling below instead of copy-pasting the console.
+
+## Host tooling: automated sweeps and reports
+
+`host/pqbench/` is the headless benchmark engine (build -> flash -> capture -> parse -> report),
+with two front ends over it - a CLI and a Qt GUI - so anything you can click stays scriptable.
+Install once: `pip install -r host/requirements.txt`.
+
+```powershell
+python host/pq_bench_gui.py                      # the GUI (needs PySide6)
+```
+
+Four tabs: **Configuration** (pick algorithms, operations, serial port) -> **Run Tests** (test
+matrix, live device log, progress, stop) -> **Results** (table + export CSV/JSON + generate report)
+-> **Settings** (board, west, flash runner, timeout).
+
+The same runs, headlessly:
+
+```powershell
+python host/pq_bench.py list                     # the scheme catalog (ops, sizes, WSL-only flags)
+python host/pq_bench.py plan --native            # preview the matrix - no board needed
+python host/pq_bench.py run --port COM4 --native --report
+python host/pq_bench.py report                   # (re)build report.md + tables/ + figures/
+```
+
+`run` builds and flashes each image in turn, captures its autorun output, and **verifies the boot
+banner reports the scheme that was requested** - measuring a stale image is the one failure that
+silently yields plausible-but-wrong numbers. Results land in `results/primitives-<stamp>/`
+(`primitives.csv`, `primitives.json`, per-scheme `.log`, archived `.config` + `zephyr.map`, and
+`provenance.json` with the west/git state). Add `--no-build` to reuse existing `build/<scheme>`
+dirs, `--no-flash` to measure the image already on the board.
+
+The `energy_uj` / `avg_power_mw` columns exist but stay blank until the PPK2 work: the engine
+brackets every measured window in a `PowerController` (`host/pqbench/power.py`), so adding energy
+means implementing one class and nothing else changes.
+
+Note: `--native` covers the only schemes that build on native Windows (`ml-kem-768`, `rsa-2048`,
+`ecdsa-p256`). The other pqm4 levels are unresolved git symlinks here - run the full matrix from
+WSL. `host/bench_runner.py` is the earlier standalone sweep script, kept working; new work should
+use `pq_bench.py`.
 
 ## Cache configurations (H7 methodology)
 
@@ -76,22 +148,30 @@ Measure both, per `../Plan_Bench_PQC_3luni.md`:
 
 Edit `boards/nucleo_h753zi.conf`.
 
-## KAT validation (O1)
+## Correctness validation (O1)
 
-`pqc_kat_selftest()` in `modules/pqm4_glue/pqc_glue.c` is a weak stub returning pass. To wire real
-NIST Known-Answer Tests: generate expected vectors **host-side** (liboqs / PQClean) per scheme into
-`src/kat/`, compile them in, and have the self-test run a fixed-seed KeyGen/Encap (or Sign) and
-compare hashes. The correctness oracle is the host, not on-device Zephyr PSA.
+Every crypto image validates before benchmarking (`main.c` gates the bench on it):
 
-## First-build caveats (adjust for your pinned pqm4 commit)
+- **Round-trip self-test** (`pqc_selftest()` in `modules/pqm4_glue/pqc_glue.c`): KEM
+  keypair -> encap -> decap with shared-secret agreement; SIGN sign -> verify plus a tamper-reject
+  negative test. Prints `SELFTEST PASS/FAIL`. No determinism required.
+- **NIST KAT** (build with `-DCONFIG_PQM4_GLUE_KAT=y`): swaps in a deterministic PRNG, replays
+  pqm4's own testvectors sequence, SHAKE256-hashes the stream, and prints a digest to compare
+  against pqm4's `testvectors-host` on the PC. Full workflow in [`src/kat/README.md`](src/kat/README.md).
 
-pqm4 directory/impl names vary across commits. `modules/pqm4_glue/CMakeLists.txt` assumes a recent
-layout (`crypto_kem/ml-kem-768/m4fspeed`, `crypto_sign/ml-dsa-65/m4f`, `common/keccakf1600.S`). If a
-path doesn't exist, the CMake errors with the expected path - fix `_kem_impl` / `_sign_impl` / dir
-naming there. Set `CONFIG_PQM4_GLUE_FORCE_PORTABLE_C=y` to fall back to portable C for a scheme
-whose M4 assembly won't assemble.
+## First-build caveats
+
+pqm4 is pinned (see below) and `modules/pqm4_glue/CMakeLists.txt` is wired to that layout
+(`crypto_kem/ml-kem-*/m4fspeed`, `crypto_sign/ml-dsa-*/m4f`, `common/keccakf1600.S`, and
+`mupq/common/fips202.c` from the pqm4 `mupq` submodule). If you bump the pqm4 pin and a path moves,
+the CMake fails with the expected path. Set `CONFIG_PQM4_GLUE_LOWRAM=y` to use pqm4's low-RAM
+`m4fstack` variant (e.g. if ML-DSA-87 overflows the stack); pqm4 ships no portable-C fallback.
+
+**Classical baselines do not build yet.** `rsa-2048` / `ecdsa-p256` need their Mbed TLS
+configuration reworked for Zephyr 4.4's PSA crypto model (the legacy `CONFIG_MBEDTLS_*_C` symbols no
+longer exist), and `src/baseline_classic.c` likely ported to the PSA API - an O3 follow-up.
 
 ## Pinned revisions
 
-- Zephyr: `v4.4.0` (see `west.yml` - bump deliberately)
-- pqm4: replace `master` with a specific commit SHA once validated
+- Zephyr: `v4.4.0` line (4.4.99), Zephyr SDK `1.0.1` (`west.yml` / `zephyr/SDK_VERSION`).
+- pqm4: `cc2c1b992b602d285bd15991a566d5f17b34c1fa` (pinned in `west.yml`; bump deliberately).

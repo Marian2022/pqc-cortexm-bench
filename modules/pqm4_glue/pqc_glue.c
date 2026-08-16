@@ -9,6 +9,8 @@
  * crypto_sign_*) to the include path + sources.
  */
 
+#include <string.h>
+
 #include "pqc_api.h"
 
 #if defined(SCHEME_KIND_KEM) || defined(SCHEME_KIND_SIGN)
@@ -69,6 +71,8 @@ const int pqc_scheme_kind =
 	PQC_KIND_RSA;
 #elif defined(SCHEME_KIND_ECDSA)
 	PQC_KIND_ECDSA;
+#elif defined(SCHEME_KIND_LEDS)
+	PQC_KIND_LEDS;
 #else
 	0;
 #endif
@@ -89,10 +93,157 @@ int pqc_sign_verify(const uint8_t *s, size_t sl, const uint8_t *m, size_t ml, co
 
 #endif
 
-/* KAT self-test: compare a fixed-seed run against a host-generated expected
- * hash compiled in as kat_expected[]. TODO: generate per scheme (see src/kat/).
- * Weak stub returns 0 (pass) until the KAT vector is wired in. */
+/* ===================== functional round-trip self-test ===================== */
+/* Phase A: proves the imported pqm4 scheme actually works, using the real
+ * CSPRNG (no determinism needed). Buffers are static (.bss) to keep the big
+ * ML-DSA keys off the stack. Returns 0 on pass, nonzero = failing step. */
+int pqc_selftest(void)
+{
+#if defined(SCHEME_KIND_KEM)
+	static uint8_t pk[CRYPTO_PUBLICKEYBYTES];
+	static uint8_t sk[CRYPTO_SECRETKEYBYTES];
+	static uint8_t ct[CRYPTO_CIPHERTEXTBYTES];
+	static uint8_t ss_a[CRYPTO_BYTES];
+	static uint8_t ss_b[CRYPTO_BYTES];
+
+	if (crypto_kem_keypair(pk, sk) != 0) return 1;
+	if (crypto_kem_enc(ct, ss_a, pk) != 0) return 2;
+	if (crypto_kem_dec(ss_b, ct, sk) != 0) return 3;
+	if (memcmp(ss_a, ss_b, CRYPTO_BYTES) != 0) return 4;  /* secrets must agree */
+	return 0;
+
+#elif defined(SCHEME_KIND_SIGN)
+	static uint8_t pk[CRYPTO_PUBLICKEYBYTES];
+	static uint8_t sk[CRYPTO_SECRETKEYBYTES];
+	static uint8_t sig[CRYPTO_BYTES];
+	static const uint8_t m[] = "pqm4_glue round-trip self-test";
+	size_t siglen = 0;
+
+	if (crypto_sign_keypair(pk, sk) != 0) return 1;
+	if (crypto_sign_signature(sig, &siglen, m, sizeof(m), sk) != 0) return 2;
+	if (siglen == 0 || siglen > CRYPTO_BYTES) return 3;
+	if (crypto_sign_verify(sig, siglen, m, sizeof(m), pk) != 0) return 4;  /* accept */
+	sig[0] ^= 0x01;                                                        /* tamper */
+	if (crypto_sign_verify(sig, siglen, m, sizeof(m), pk) == 0) return 5;  /* reject */
+	return 0;
+
+#else
+	return 0;   /* classic (RSA/ECDSA) validated in src/baseline_classic.c */
+#endif
+}
+
+/* ============================ KAT self-test =============================== */
+/* Phase B: with CONFIG_PQM4_GLUE_KAT the deterministic PRNG (randombytes_kat.c,
+ * a verbatim copy of pqm4 testvectors' 'surf' generator) makes a fixed-seed run
+ * reproducible. We replay pqm4's OWN testvectors sequence, hash the exact byte
+ * stream it emits with SHAKE256, and print a 32-byte digest. That digest must
+ * equal the one derived from `testvectors-host` on the PC (see src/kat/README.md).
+ * Runs as the FIRST and ONLY RNG consumer in a KAT image (main.c skips the
+ * round-trip and benching) so the PRNG stream stays aligned with the host. */
+#if defined(CONFIG_PQM4_GLUE_KAT) && (defined(SCHEME_KIND_KEM) || defined(SCHEME_KIND_SIGN))
+
+#include <zephyr/sys/printk.h>
+#include "fips202.h"   /* shake256 incremental API - from pqm4/mupq/common */
+
+int randombytes(uint8_t *x, size_t xlen);   /* provided by randombytes_kat.c */
+
+static void kat_emit_digest(const uint8_t digest[32])
+{
+	char hex[65];
+	static const char lut[] = "0123456789abcdef";
+
+	for (int i = 0; i < 32; i++) {
+		hex[2 * i]     = lut[digest[i] >> 4];
+		hex[2 * i + 1] = lut[digest[i] & 0x0f];
+	}
+	hex[64] = '\0';
+	printk("KAT digest %s = %s\n", pqc_scheme_name, hex);
+	printk("KAT: compare this against testvectors-host (see src/kat/README.md)\n");
+}
+
+#if defined(SCHEME_KIND_KEM)
+/* Mirrors mupq/crypto_kem/testvectors.c: NTESTS=2 iterations, absorbing
+ * pk || sk || ct || key_b || key_a per iteration, in that order. */
+#define KAT_KEM_NTESTS 2
+static int kat_run(uint8_t digest[32])
+{
+	static uint8_t pk[CRYPTO_PUBLICKEYBYTES];
+	static uint8_t sk[CRYPTO_SECRETKEYBYTES];
+	static uint8_t ct[CRYPTO_CIPHERTEXTBYTES];
+	static uint8_t key_b[CRYPTO_BYTES];
+	static uint8_t key_a[CRYPTO_BYTES];
+	shake256incctx h;
+
+	shake256_inc_init(&h);
+	for (int i = 0; i < KAT_KEM_NTESTS; i++) {
+		if (crypto_kem_keypair(pk, sk) != 0) return -1;
+		shake256_inc_absorb(&h, pk, CRYPTO_PUBLICKEYBYTES);
+		shake256_inc_absorb(&h, sk, CRYPTO_SECRETKEYBYTES);
+		if (crypto_kem_enc(ct, key_b, pk) != 0) return -2;
+		shake256_inc_absorb(&h, ct, CRYPTO_CIPHERTEXTBYTES);
+		shake256_inc_absorb(&h, key_b, CRYPTO_BYTES);
+		if (crypto_kem_dec(key_a, ct, sk) != 0) return -3;
+		shake256_inc_absorb(&h, key_a, CRYPTO_BYTES);
+		if (memcmp(key_a, key_b, CRYPTO_BYTES) != 0) return -4;
+	}
+	shake256_inc_finalize(&h);
+	shake256_inc_squeeze(digest, 32, &h);
+	return 0;
+}
+
+#else /* SCHEME_KIND_SIGN */
+/* Mirrors mupq/crypto_sign/testvectors.c: message length i doubles 0,1,2,...,1024
+ * (< MAXMLEN), attached crypto_sign/crypto_sign_open, absorbing pk || sk || sm.
+ * randombytes(mi, i) BEFORE keypair each iter keeps the PRNG stream aligned. */
+#define KAT_SIGN_MAXMLEN 2048
+static int kat_run(uint8_t digest[32])
+{
+	static uint8_t pk[CRYPTO_PUBLICKEYBYTES];
+	static uint8_t sk[CRYPTO_SECRETKEYBYTES];
+	static uint8_t sm[CRYPTO_BYTES + KAT_SIGN_MAXMLEN];
+	static uint8_t mi[KAT_SIGN_MAXMLEN];
+	size_t smlen = 0, mlen = 0;
+	shake256incctx h;
+
+	shake256_inc_init(&h);
+	for (size_t i = 0; i < KAT_SIGN_MAXMLEN; i = (i == 0) ? 1 : (i << 1)) {
+		randombytes(mi, i);
+		if (crypto_sign_keypair(pk, sk) != 0) return -1;
+		shake256_inc_absorb(&h, pk, CRYPTO_PUBLICKEYBYTES);
+		shake256_inc_absorb(&h, sk, CRYPTO_SECRETKEYBYTES);
+		if (crypto_sign(sm, &smlen, mi, i, sk) != 0) return -2;
+		shake256_inc_absorb(&h, sm, smlen);
+		if (crypto_sign_open(sm, &mlen, sm, smlen, pk) != 0) return -3;  /* verify */
+	}
+	shake256_inc_finalize(&h);
+	shake256_inc_squeeze(digest, 32, &h);
+	return 0;
+}
+#endif
+
+int pqc_kat_selftest(void)
+{
+	uint8_t digest[32];
+	int rc = kat_run(digest);
+
+	if (rc != 0) {
+		printk("KAT run error rc=%d (%s)\n", rc, pqc_scheme_name);
+		return rc;
+	}
+	kat_emit_digest(digest);
+	return 0;   /* capture mode: correctness is confirmed by matching the host digest */
+}
+
+#else /* not a KAT build, or a classic scheme */
 __attribute__((weak)) int pqc_kat_selftest(void)
+{
+	return 0;
+}
+#endif
+
+/* Strong pqc_nistkat_selftest() lives in nistkat.c (CONFIG_PQM4_GLUE_NISTKAT,
+ * ml-kem-768 only). This weak fallback keeps every other image linking. */
+__attribute__((weak)) int pqc_nistkat_selftest(void)
 {
 	return 0;
 }

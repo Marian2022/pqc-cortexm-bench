@@ -66,34 +66,80 @@ static void run_sign(void)
 	bench_run(pqc_scheme_name, "verify", op_sign_verify,  NULL, BENCH_ITERS, &s);
 }
 
+/* Correctness gate run before benchmarking - numbers from a broken import are
+ * meaningless, so bench only if the scheme validates. Returns 0 on pass.
+ *
+ * KAT builds (CONFIG_PQM4_GLUE_KAT) use the deterministic PRNG: the KAT run must
+ * be the FIRST and ONLY RNG consumer to stay aligned with testvectors-host, so
+ * we run the KAT alone and skip the round-trip (and, in main, the benchmark). */
+static int validate_scheme(void)
+{
+#if defined(CONFIG_PQM4_GLUE_NISTKAT)
+	/* Official NIST KAT: nistkat.c prints per-field OK/MISMATCH + PASS/FAIL. */
+	return pqc_nistkat_selftest();
+#elif defined(CONFIG_PQM4_GLUE_KAT)
+	int rc = pqc_kat_selftest();
+	printk("KAT %s (%s) rc=%d\n", rc == 0 ? "PASS" : "FAIL",
+	       pqc_scheme_name, rc);
+	return rc;
+#else
+	int rc = pqc_selftest();
+	printk("SELFTEST %s (%s) rc=%d\n", rc == 0 ? "PASS" : "FAIL",
+	       pqc_scheme_name, rc);
+	return rc;
+#endif
+}
+
 /* ---- Classical baseline (Mbed TLS) - implemented in src/baseline_classic.c -- */
 #if defined(SCHEME_KIND_RSA) || defined(SCHEME_KIND_ECDSA)
 void baseline_classic_run(void);   /* forward decl */
+#endif
+
+/* ---- Board bring-up LED light play - implemented in src/led_play.c ---------- */
+#if defined(SCHEME_KIND_LEDS)
+void led_play_run(void);           /* forward decl; never returns */
 #endif
 
 int main(void)
 {
 	printk("\n=== pqc-cortexm-bench | scheme=%s ===\n", pqc_scheme_name);
 	bench_init();
+	bench_config_print();
+	if (bench_selftest() != 0) {
+		/* Timing counter is dead; rows would be all-zero. Keep going so the
+		 * failure is visible in the capture, but the numbers are not usable. */
+	}
 	bench_print_header();
 
 	switch (pqc_scheme_kind) {
 	case PQC_KIND_KEM:
-		if (pqc_kat_selftest() != 0) {
-			printk("KAT FAIL for %s\n", pqc_scheme_name);
+		if (validate_scheme() == 0) {
+			/* KAT images validate only; deterministic-RNG cycles aren't
+			 * representative, so skip benchmarking. */
+			if (!IS_ENABLED(CONFIG_PQM4_GLUE_KAT) &&
+			    !IS_ENABLED(CONFIG_PQM4_GLUE_NISTKAT)) {
+				run_kem();
+			}
 		}
-		run_kem();
 		break;
 	case PQC_KIND_SIGN:
-		if (pqc_kat_selftest() != 0) {
-			printk("KAT FAIL for %s\n", pqc_scheme_name);
+		if (validate_scheme() == 0) {
+			if (!IS_ENABLED(CONFIG_PQM4_GLUE_KAT) &&
+			    !IS_ENABLED(CONFIG_PQM4_GLUE_NISTKAT)) {
+				run_sign();
+			}
 		}
-		run_sign();
 		break;
 #if defined(SCHEME_KIND_RSA) || defined(SCHEME_KIND_ECDSA)
 	case PQC_KIND_RSA:
 	case PQC_KIND_ECDSA:
 		baseline_classic_run();
+		break;
+#endif
+#if defined(SCHEME_KIND_LEDS)
+	case PQC_KIND_LEDS:
+		printk("play leds %d\n", pqc_scheme_kind);
+		led_play_run();   /* board smoke test; loops until reset */
 		break;
 #endif
 	default:

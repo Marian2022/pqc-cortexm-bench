@@ -16,10 +16,25 @@ if(NOT DEFINED SCHEME)
   set(SCHEME "ml-kem-768" CACHE STRING "PQC scheme+level or classical baseline")
 endif()
 
-# Locate pqm4 + its mupq submodule as siblings of the manifest repo in the topdir.
+# Crypto sources. Preferred: the vendored library in modules/pqc_core/src, where
+# every pqm4 symlink has been resolved into a real file (see pqc_core/vendor.py).
+# That is what makes ml-kem-512/1024 and every ml-dsa level buildable on native
+# Windows, where git leaves symlinks as unusable text stubs. Falls back to the
+# raw pqm4 checkout if the tree has not been vendored yet.
+set(PQC_CORE_SRC "${CMAKE_CURRENT_SOURCE_DIR}/../pqc_core/src")
 set(PQM4_ROOT   "${WEST_TOPDIR}/pqm4"             CACHE PATH "Untouched pqm4 checkout")
-set(PQM4_COMMON "${PQM4_ROOT}/common")            # asm Keccak, aes.c
-set(MUPQ_COMMON "${PQM4_ROOT}/mupq/common")       # fips202.c/.h, randombytes.h (submodule)
+
+if(EXISTS "${PQC_CORE_SRC}/common/fips202.c")
+  set(_use_vendored TRUE)
+  set(PQC_COMMON "${PQC_CORE_SRC}/common")        # asm Keccak + SHAKE sponge
+else()
+  set(_use_vendored FALSE)
+  set(PQC_COMMON "${PQM4_ROOT}/mupq/common")
+  message(WARNING
+    "modules/pqc_core/src not found - falling back to the raw pqm4 checkout. "
+    "Only ml-kem-768 builds this way on native Windows. Run: "
+    "python modules/pqc_core/vendor.py")
+endif()
 
 # -------- glue base sources (my code) --------
 zephyr_library()
@@ -56,55 +71,121 @@ set(_pqdir "")
 if(SCHEME MATCHES "^ml-kem-(512|768|1024)$")
   set(_kind "KEM")
   set(_pqdir "crypto_kem/${SCHEME}/${_kem_impl}")
+  set(_vendir "${SCHEME}/${_kem_impl}")
 elseif(SCHEME MATCHES "^ml-dsa-(44|65|87)$")
   set(_kind "SIGN")
   set(_pqdir "crypto_sign/${SCHEME}/${_sign_impl}")
+  set(_vendir "${SCHEME}/${_sign_impl}")
 elseif(SCHEME STREQUAL "rsa-2048")
   set(_kind "RSA")
 elseif(SCHEME STREQUAL "ecdsa-p256")
   set(_kind "ECDSA")
 elseif(SCHEME STREQUAL "ledtest")
   set(_kind "LEDS")   # board bring-up: LED light play, no crypto (src/led_play.c)
+elseif(SCHEME STREQUAL "all")
+  set(_kind "ALL")    # every PQC scheme in one image, selected at run time
+elseif(SCHEME MATCHES "^wolf-")
+  set(_kind "WOLF")   # wolfSSL/wolfCrypt image - pulls nothing from pqm4
 else()
-  message(FATAL_ERROR "Unknown SCHEME='${SCHEME}'. Use ml-kem-512|768|1024, "
-                      "ml-dsa-44|65|87, rsa-2048, ecdsa-p256, ledtest.")
+  message(FATAL_ERROR "Unknown SCHEME='${SCHEME}'. Use all, ml-kem-512|768|1024, "
+                      "ml-dsa-44|65|87, rsa-2048, ecdsa-p256, wolf-test, ledtest.")
 endif()
 
 zephyr_library_compile_definitions(PQC_SCHEME_NAME=\"${SCHEME}\")
 # Global so the app (src/main.c, src/baseline_classic.c) sees the selected kind too.
 zephyr_compile_definitions(SCHEME_KIND_${_kind})
 
+# -------- SCHEME=all: every scheme in one image --------
+# Each scheme becomes its own library compiled from the SAME vendored sources
+# with its own generated rename header (-include), which namespaces that
+# scheme's symbols. That is what lets six schemes - which all define
+# crypto_kem_keypair, poly_ntt, indcpa_enc, ... - coexist in one link.
+# The shared Keccak is compiled once and deliberately NOT renamed.
+if(_kind STREQUAL "ALL")
+  if(NOT _use_vendored)
+    message(FATAL_ERROR
+      "SCHEME=all needs the vendored library. Run:\n"
+      "  python modules/pqc_core/vendor.py")
+  endif()
+
+  set(PQC_CORE_GEN "${CMAKE_CURRENT_SOURCE_DIR}/../pqc_core/gen")
+  set(_pqc_warn -Wno-unused-function -Wno-unused-variable
+                -Wno-unused-but-set-variable -std=gnu17)
+
+  # Shared symmetric primitives: one copy, unrenamed, linked by every scheme.
+  zephyr_library_named(pqc_shared)
+  zephyr_library_sources(${PQC_COMMON}/keccakf1600.S ${PQC_COMMON}/fips202.c)
+  zephyr_library_include_directories(${PQC_COMMON})
+  zephyr_library_compile_options(${_pqc_warn})
+
+  foreach(_s ml-kem-512 ml-kem-768 ml-kem-1024 ml-dsa-44 ml-dsa-65 ml-dsa-87)
+    if(_s MATCHES "^ml-kem")
+      set(_v "${_kem_impl}")
+    else()
+      set(_v "${_sign_impl}")
+    endif()
+    set(_p "${PQC_CORE_SRC}/${_s}/${_v}")
+    if(NOT EXISTS "${_p}")
+      message(FATAL_ERROR "vendored scheme missing: ${_p}")
+    endif()
+    string(REPLACE "-" "_" _lib "${_s}")
+    file(GLOB _sc "${_p}/*.c")
+    file(GLOB _sa "${_p}/*.S" "${_p}/*.s")
+
+    zephyr_library_named(pqc_${_lib})
+    zephyr_library_sources(${_sc} ${_sa})
+    # Our glue include dir FIRST so its randombytes.h wins: the platform
+    # contract is a plain `randombytes`, and any PQClean-derived header on the
+    # path would redirect it to PQCLEAN_randombytes, which nothing defines.
+    # Then the scheme dir, whose params.h/api.h must beat any sibling's.
+    zephyr_library_include_directories(
+      ${CMAKE_CURRENT_SOURCE_DIR}/include ${_p} ${PQC_COMMON})
+    zephyr_library_compile_options(
+      -include "${PQC_CORE_GEN}/${_s}_syms.h" ${_pqc_warn})
+  endforeach()
+
+  # The dispatch tables. Compiled with NO rename header - it refers to the
+  # namespaced symbols directly.
+  zephyr_library_named(pqc_registry)
+  zephyr_library_sources(${PQC_CORE_GEN}/pqc_registry.c)
+  zephyr_library_include_directories(${PQC_CORE_GEN})
+  zephyr_include_directories(${PQC_CORE_GEN})   # app sees pqc_registry.h
+endif()
+
 # -------- pull in the pqm4 scheme sources (PQC only) --------
 if(_kind STREQUAL "KEM" OR _kind STREQUAL "SIGN")
-  set(_scheme_path "${PQM4_ROOT}/${_pqdir}")
+  if(_use_vendored)
+    set(_scheme_path "${PQC_CORE_SRC}/${_vendir}")
+    set(_missing_hint "Run: python modules/pqc_core/vendor.py")
+  else()
+    set(_scheme_path "${PQM4_ROOT}/${_pqdir}")
+    set(_missing_hint "Did `west update` run (with submodules)?")
+  endif()
   if(NOT EXISTS "${_scheme_path}")
     message(FATAL_ERROR
-      "pqm4 scheme path not found: ${_scheme_path}\n"
-      "Did `west update` run (with submodules)? Check the impl name "
-      "(m4fspeed/m4fstack/m4f) and dir naming in your pinned pqm4 commit.")
+      "scheme sources not found: ${_scheme_path}\n${_missing_hint}")
   endif()
-  if(NOT EXISTS "${MUPQ_COMMON}/fips202.c")
+  if(NOT EXISTS "${PQC_COMMON}/fips202.c")
     message(FATAL_ERROR
-      "Missing ${MUPQ_COMMON}/fips202.c - the pqm4 'mupq' submodule was not "
-      "checked out. Ensure west.yml has `submodules: true` and re-run `west update`.")
+      "Missing ${PQC_COMMON}/fips202.c (SHAKE sponge). ${_missing_hint}")
   endif()
 
   # Scheme C + assembly (includes the scheme's own symmetric-fips202.c).
   file(GLOB _scheme_c   "${_scheme_path}/*.c")
   file(GLOB _scheme_asm "${_scheme_path}/*.S" "${_scheme_path}/*.s")
 
-  # Shared Keccak: asm permutation from pqm4/common + SHAKE sponge from mupq/common.
-  # Do NOT also compile mupq/common/keccakf1600.c (portable) - it would duplicate
-  # the KeccakF1600_StatePermute symbol provided by the asm file.
+  # Shared Keccak: the asm permutation plus the SHAKE sponge. Do NOT also
+  # compile keccakf1600.c (portable) - it would duplicate the
+  # KeccakF1600_StatePermute symbol the asm file provides.
   zephyr_library_sources(
     ${_scheme_c}
     ${_scheme_asm}
-    ${PQM4_COMMON}/keccakf1600.S
-    ${MUPQ_COMMON}/fips202.c
+    ${PQC_COMMON}/keccakf1600.S
+    ${PQC_COMMON}/fips202.c
   )
-  # Include order: scheme dir first, then mupq/common (fips202.h, randombytes.h),
-  # then pqm4/common. Our own include/ (hal.h, pqc_api.h) is already on the path.
-  zephyr_include_directories(${_scheme_path} ${MUPQ_COMMON} ${PQM4_COMMON})
+  # Include order: scheme dir first (its params.h/api.h win), then the shared
+  # headers. Our own include/ (hal.h, pqc_api.h) is already on the path.
+  zephyr_include_directories(${_scheme_path} ${PQC_COMMON})
 
   # pqm4 sources are warning-heavy; don't let them fail a -Werror Zephyr build.
   # -std=gnu17: pqm4 uses GNU C extensions (the `asm` keyword in matacc.h, etc.)

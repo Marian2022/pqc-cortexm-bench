@@ -135,10 +135,11 @@ The `energy_uj` / `avg_power_mw` columns exist but stay blank until the PPK2 wor
 brackets every measured window in a `PowerController` (`host/pqbench/power.py`), so adding energy
 means implementing one class and nothing else changes.
 
-Note: `--native` covers the only schemes that build on native Windows (`ml-kem-768`, `rsa-2048`,
-`ecdsa-p256`). The other pqm4 levels are unresolved git symlinks here - run the full matrix from
-WSL. `host/bench_runner.py` is the earlier standalone sweep script, kept working; new work should
-use `pq_bench.py`.
+Note: every scheme now builds on native Windows. `modules/pqc_core` vendors the pqm4 sources with
+all 258 symlinks resolved into real files, so the git-symlink problem that used to force a WSL
+build is gone (see `modules/pqc_core/UPSTREAM.md` for provenance and per-file hashes). Build one
+scheme with `-DSCHEME=ml-kem-768`, or all six PQC schemes into a single image with `-DSCHEME=all`,
+where they are selected at run time.
 
 ## Cache configurations (H7 methodology)
 

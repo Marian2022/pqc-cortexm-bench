@@ -16,6 +16,11 @@
 #define PQC_KIND_RSA   3
 #define PQC_KIND_ECDSA 4
 #define PQC_KIND_LEDS  5   /* board bring-up: LED light play, no crypto */
+#define PQC_KIND_ALL   6   /* every PQC scheme in one image (SCHEME=all),
+                            * selected at run time through pqc_registry.h */
+#define PQC_KIND_WOLF  7   /* wolfSSL/wolfCrypt image (SCHEME=wolf-*): the
+                            * second crypto provider, for the production-stack
+                            * comparison and the TLS work. No pqm4 sources. */
 
 /*
  * Upper bounds for statically-sized app buffers, so main.c doesn't need the

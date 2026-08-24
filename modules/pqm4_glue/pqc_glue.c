@@ -73,6 +73,10 @@ const int pqc_scheme_kind =
 	PQC_KIND_ECDSA;
 #elif defined(SCHEME_KIND_LEDS)
 	PQC_KIND_LEDS;
+#elif defined(SCHEME_KIND_ALL)
+	PQC_KIND_ALL;
+#elif defined(SCHEME_KIND_WOLF)
+	PQC_KIND_WOLF;
 #else
 	0;
 #endif

@@ -99,8 +99,16 @@ west flash
   box-drawing (draw trees with plain indentation), section signs (use `sec.`), curly quotes, or
   diacritics (write the author name as `Andrisoaie`, matching the git identity). This keeps sources
   portable across the Windows/WSL toolchain and avoids compiler encoding warnings. Verify with:
-  `git ls-files -z | xargs -0 grep -nP '[^\x00-\x7F]'` -> must print nothing.
-- One scheme per firmware image - don't try to link multiple pqm4 schemes together.
+  `git ls-files -z | xargs -0 grep -lP '[^\x00-\x7F]' | grep -v modules/pqc_core/src/`
+  -> must print nothing.
+  **Exception: `modules/pqc_core/src/` is vendored upstream code, not mine.** Those files are
+  byte-identical to pqm4 (SHA-256 of each is recorded in `modules/pqc_core/UPSTREAM.md`) and a
+  few carry non-ASCII in paper citations. Editing them to satisfy this rule would destroy the
+  byte-identical provenance claim, so they are excluded from the check instead.
+- One scheme per firmware image for the pqm4 `-DSCHEME=ml-*` builds. `-DSCHEME=all` is the
+  exception: `modules/pqc_core` namespaces every scheme's symbols at compile time (generated
+  rename headers applied with `-include`), so all six link into one image and are selected at
+  run time through the dispatch tables in `gen/pqc_registry.h`.
 - DWT `CYCCNT` is 32-bit: guard overflow on long ops (ML-DSA KeyGen at 480 MHz).
 - Keep the trigger-GPIO toggle around each measured op (reused later for PPK2 energy + side-channel).
 - Measure two cache configs on H7 (cache OFF = deterministic/comparable to M4 literature; cache ON =

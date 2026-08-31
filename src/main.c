@@ -216,6 +216,11 @@ void led_play_run(void);           /* forward decl; never returns */
 void wolf_bench_run(void);         /* forward decl */
 #endif
 
+/* ---- Ethernet transport bring-up - implemented in src/net_bench.c --------- */
+#if defined(SCHEME_KIND_NET)
+void net_bench_run(void);          /* forward decl */
+#endif
+
 int main(void)
 {
 	printk("\n=== pqc-cortexm-bench | scheme=%s ===\n", pqc_scheme_name);
@@ -266,6 +271,11 @@ int main(void)
 #if defined(SCHEME_KIND_WOLF)
 	case PQC_KIND_WOLF:
 		wolf_bench_run();
+		break;
+#endif
+#if defined(SCHEME_KIND_NET)
+	case PQC_KIND_NET:
+		net_bench_run();
 		break;
 #endif
 	default:

@@ -21,6 +21,8 @@
 #define PQC_KIND_WOLF  7   /* wolfSSL/wolfCrypt image (SCHEME=wolf-*): the
                             * second crypto provider, for the production-stack
                             * comparison and the TLS work. No pqm4 sources. */
+#define PQC_KIND_NET   8   /* transport bring-up (SCHEME=net-test): Ethernet
+                            * and bare TCP round-trip cost, no crypto. */
 
 /*
  * Upper bounds for statically-sized app buffers, so main.c doesn't need the

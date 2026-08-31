@@ -77,6 +77,8 @@ const int pqc_scheme_kind =
 	PQC_KIND_ALL;
 #elif defined(SCHEME_KIND_WOLF)
 	PQC_KIND_WOLF;
+#elif defined(SCHEME_KIND_NET)
+	PQC_KIND_NET;
 #else
 	0;
 #endif

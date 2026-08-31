@@ -86,9 +86,12 @@ elseif(SCHEME STREQUAL "all")
   set(_kind "ALL")    # every PQC scheme in one image, selected at run time
 elseif(SCHEME MATCHES "^wolf-")
   set(_kind "WOLF")   # wolfSSL/wolfCrypt image - pulls nothing from pqm4
+elseif(SCHEME STREQUAL "net-test")
+  set(_kind "NET")    # Ethernet transport bring-up - no crypto at all
 else()
   message(FATAL_ERROR "Unknown SCHEME='${SCHEME}'. Use all, ml-kem-512|768|1024, "
-                      "ml-dsa-44|65|87, rsa-2048, ecdsa-p256, wolf-test, ledtest.")
+                      "ml-dsa-44|65|87, rsa-2048, ecdsa-p256, wolf-all, net-test, "
+                      "ledtest.")
 endif()
 
 zephyr_library_compile_definitions(PQC_SCHEME_NAME=\"${SCHEME}\")

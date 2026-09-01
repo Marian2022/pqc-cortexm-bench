@@ -1,30 +1,41 @@
-/* SPDX-License-Identifier: Apache-2.0
+/*******************************************************************************
+ * File name:   wolfssl_user_settings.h
  *
- * wolfSSL settings for the benchmark images (CONFIG_WOLFSSL_SETTINGS_FILE).
+ * Description: wolfSSL build configuration for the benchmark images, selected
+ *              through CONFIG_WOLFSSL_SETTINGS_FILE.
  *
- * WHY THIS EXISTS
- * ---------------
- * wolfSSL's stock Zephyr user_settings.h configures BOTH PQC families for
- * minimum size:
- *   ML-KEM: WOLFSSL_MLKEM_{NO_LARGE_CODE,SMALL,MAKEKEY_SMALL_MEM,
- *           ENCAPSULATE_SMALL_MEM,DYNAMIC_KEYS}
- *   ML-DSA: WOLFSSL_MLDSA_{NO_LARGE_CODE,SMALL,VERIFY_SMALL_MEM,
- *           DYNAMIC_KEYS,SIGN_SMALL_MEM,MAKE_KEY_SMALL_MEM}
+ *              WHY THIS EXISTS
+ *              wolfSSL's stock Zephyr user_settings.h configures BOTH PQC
+ *              families for minimum size:
+ *                ML-KEM: WOLFSSL_MLKEM_{NO_LARGE_CODE,SMALL,MAKEKEY_SMALL_MEM,
+ *                        ENCAPSULATE_SMALL_MEM,DYNAMIC_KEYS}
+ *                ML-DSA: WOLFSSL_MLDSA_{NO_LARGE_CODE,SMALL,VERIFY_SMALL_MEM,
+ *                        DYNAMIC_KEYS,SIGN_SMALL_MEM,MAKE_KEY_SMALL_MEM}
  *
- * Benchmarking that against pqm4's SPEED-optimized m4fspeed/m4f would compare
- * a small build against a fast one and report a configuration artifact as if
- * it were a property of the implementations. NO_LARGE_CODE in particular is
- * likely to bypass wolfSSL's own thumb2-mlkem-asm.S, which is exactly the code
- * the comparison is about.
+ *              Benchmarking that against pqm4's SPEED-optimized m4fspeed / m4f
+ *              would compare a small build against a fast one and report a
+ *              configuration artifact as if it were a property of the
+ *              implementations. NO_LARGE_CODE in particular is likely to
+ *              bypass wolfSSL's own thumb2-mlkem-asm.S, which is exactly the
+ *              code the comparison is about.
  *
- * So: start from their settings, then switch the PQC paths to speed. The size
- * paths remain interesting - but their honest counterpart is pqm4's m4fstack
- * (low-RAM) variant, measured as a separate axis, not against m4fspeed.
+ *              So: start from their settings, then switch the PQC paths to
+ *              speed. The size paths remain interesting - but their honest
+ *              counterpart is pqm4's m4fstack (low-RAM) variant, measured as a
+ *              separate axis, not against m4fspeed.
  *
- * DYNAMIC_KEYS is also dropped so key structures can be statically allocated.
- * That keeps malloc out of the measured region, matching how the pqm4 images
- * use static buffers - otherwise allocator behaviour leaks into the numbers.
- */
+ *              DYNAMIC_KEYS is also dropped so key structures can be
+ *              statically allocated. That keeps malloc out of the measured
+ *              region, matching how the pqm4 images use static buffers -
+ *              otherwise allocator behaviour leaks into the numbers.
+ *
+ *              This file configures a third-party library, so every macro name
+ *              below is wolfSSL's and keeps its upstream spelling.
+ *
+ * License:     Apache-2.0
+ *
+ * SPDX-License-Identifier: Apache-2.0
+ ******************************************************************************/
 #ifndef PQC_BENCH_WOLFSSL_USER_SETTINGS_H
 #define PQC_BENCH_WOLFSSL_USER_SETTINGS_H
 
@@ -93,8 +104,14 @@
 #undef WOLFSSL_MLDSA_DYNAMIC_KEYS
 #endif
 
-/* All three security levels of each family, so one image covers the same
- * matrix as the pqm4 SCHEME=all image. */
+/* All three ML-KEM security levels, so one image covers the same KEM matrix as
+ * the pqm4 SCHEME=all image.
+ *
+ * The ML-DSA levels (44 / 65 / 87) are NOT forced here: they are inherited from
+ * the wolfSSL defaults included above, which enable all three. src/wolf_bench.c
+ * benchmarks all three, so if an upstream change ever narrows that default the
+ * failure is loud - wc_MlDsaKey_SetParams() rejects the level and the SELFTEST
+ * line for that scheme reports FAIL rather than silently skipping it. */
 #define WOLFSSL_WC_ML_KEM_512
 #define WOLFSSL_WC_ML_KEM_768
 #define WOLFSSL_WC_ML_KEM_1024

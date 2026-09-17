@@ -2,41 +2,29 @@
  * File name:   net_bench.c
  *
  * Description: NetBench - Ethernet transport bring-up and bare TCP round-trip
- *              cost (SCHEME=net-test).
+ *              cost (images with the `net` feature: net-test, unified).
  *
- *              Stage 3 of the TLS work, and deliberately crypto-free. It
- *              answers two questions before TLS is allowed to add its own
- *              variables:
- *                1. Does the link come up on this board, and with what address?
- *                2. What does a bare TCP round trip cost, at payload sizes
- *                   that matter?
+ *              Crypto-free: transport cost has to be known before PQ handshake
+ *              latency means anything (WBS T5.1.4). Payload sizes bracket real
+ *              PQ flights, the largest past the Ethernet MTU, so those rows
+ *              show segmentation cost on its own.
  *
- *              The second is not a throwaway: PQ handshake latency is only
- *              interpretable once transport cost is known and can be
- *              subtracted (WBS T5.1.4). The sizes measured here bracket real
- *              PQ flights - the largest is several times the 1500-byte
- *              Ethernet MTU, so those rows show what segmentation costs before
- *              any crypto is involved.
+ *              The interface is held administratively DOWN from boot until the
+ *              transport rows run (NetBench_Prepare), so ARP, TCP timers and
+ *              the stack's threads are idle while crypto is measured in the
+ *              same image. Frames still arriving from the LAN can raise MAC
+ *              interrupts; unplug the cable for a fully quiet crypto run.
  *
- *              The device is the CLIENT and the PC runs the echo server
- *              (host/echo_server.py). That matches the eventual TLS roles, so
- *              this code carries over rather than being thrown away.
- *
- *              Uses the zsock_* API directly rather than the POSIX aliases: it
- *              is always available and does not drag in another
+ *              Device is the client, PC runs host/echo_server.py - the roles
+ *              TLS will use. zsock_* is used directly to avoid another
  *              feature-test-macro dependency.
- *
- * License:     Apache-2.0
  *
  * SPDX-License-Identifier: Apache-2.0
  ******************************************************************************/
 
 /************************ Includes ********************************************/
 
-#include <zephyr/kernel.h>
-#include <zephyr/sys/printk.h>
-
-#if defined(SCHEME_KIND_NET)
+#include "net_bench.h"
 
 #include <errno.h>
 #include <stdbool.h>
@@ -44,12 +32,13 @@
 #include <stdint.h>
 #include <string.h>
 
+#include <zephyr/kernel.h>
 #include <zephyr/net/net_if.h>
 #include <zephyr/net/net_ip.h>
 #include <zephyr/net/socket.h>
+#include <zephyr/sys/printk.h>
 
 #include "bench.h"
-#include "net_bench.h"
 
 /************************ Defines *********************************************/
 
@@ -63,49 +52,42 @@
 #define PQC_PEER_PORT 5001
 #endif
 
+#define NET_BENCH_PROVIDER_NAME "transport"
+#define NET_BENCH_OP_ROUNDTRIP  "roundtrip"
+
 /* Fewer iterations than the crypto benches: each one is a full network round
- * trip, so the wall-clock cost per sample is orders of magnitude higher. */
-#define NET_BENCH_ITERATION_COUNT 50U
+ * trip, so the wall-clock cost per sample is orders of magnitude higher. Used
+ * when a request gives no count. */
+#define NET_BENCH_DEFAULT_ITERATION_COUNT 50U
 
-/* Largest payload exchanged, and the size of both transfer buffers.
- *
- * NOTE: this is 4608 B, which is slightly SMALLER than an ML-DSA-87 signature
- * (4627 B). The largest row therefore approximates, but does not fully cover, a
- * worst-case PQ signature flight. Raising it to 4736 B (4627 rounded up to a
- * 128-byte boundary) would close the gap at a cost of 256 B of additional
- * static RAM; that is a measurement-scope decision, so the value is left as it
- * was measured. */
-#define NET_BENCH_MAX_PAYLOAD_BYTES 4608U
+/* Largest payload and the size of both transfer buffers: an ML-DSA-87 signature
+ * (4627 B) rounded up to a 128-byte boundary, so the largest rows fully cover a
+ * worst-case PQ signature flight. */
+#define NET_BENCH_MAX_PAYLOAD_BYTES 4736U
 
-/* Link bring-up polling. The PHY needs time to auto-negotiate, so the interface
- * state is polled rather than assumed; the product of the two is the 10 s the
- * failure message quotes. */
+/* The PHY needs time to auto-negotiate, so link state is polled. Product of the
+ * two is the 10 s the failure message quotes. */
 #define NET_BENCH_LINK_POLL_INTERVAL_MS 100U
 #define NET_BENCH_LINK_POLL_ATTEMPTS    100U
 
-/* Label buffer for the per-size CSV scheme column, e.g. "tcp-echo-4608". */
+/* Per-size CSV label, e.g. "tcp-echo-4627". */
 #define NET_BENCH_LABEL_LENGTH_BYTES 32U
+#define NET_BENCH_LABEL_FORMAT "tcp-echo-%u"
 
-/* NetBench_EchoOperation() status codes, reported verbatim in the CSV rc
- * column. Distinct values so a failing row says which half of the exchange
- * broke. */
-#define NET_BENCH_ECHO_OK           0
-#define NET_BENCH_ECHO_SEND_FAILED  (-1)
-#define NET_BENCH_ECHO_RECV_FAILED  (-2)
+/* Reported verbatim in the CSV rc column; distinct so a failing row says which
+ * half of the exchange broke. */
+#define NET_BENCH_ECHO_OK            0
+#define NET_BENCH_ECHO_SEND_FAILED   (-1)
+#define NET_BENCH_ECHO_RECV_FAILED   (-2)
 #define NET_BENCH_ECHO_DATA_MISMATCH (-3)
 
 /************************ Types ***********************************************/
 
-/**
- * @brief State one echo exchange needs, passed through the Bench context.
- *
- * Held in a context rather than in module statics so the socket and the payload
- * size under measurement are visible at the call site and cannot go stale
- * between runs.
- */
+/* In a context rather than module statics so the socket and payload size are
+ * visible at the call site and cannot go stale between runs. */
 typedef struct {
-	int socket_fd;                 /**< Connected TCP socket, >= 0. */
-	size_t payload_length_bytes;   /**< <= NET_BENCH_MAX_PAYLOAD_BYTES. */
+	int socket_fd;                 /* connected TCP socket, >= 0        */
+	size_t payload_length_bytes;   /* <= NET_BENCH_MAX_PAYLOAD_BYTES    */
 } NetBench_EchoContext_t;
 
 /************************ Private Variables ***********************************/
@@ -113,35 +95,88 @@ typedef struct {
 static uint8_t net_bench_tx_buffer[NET_BENCH_MAX_PAYLOAD_BYTES];
 static uint8_t net_bench_rx_buffer[NET_BENCH_MAX_PAYLOAD_BYTES];
 
-/* Payload sizes bracketing real PQ flights: one small control message, one just
- * under the Ethernet MTU, then three that must be segmented - roughly an ML-KEM
- * public key and an ML-DSA signature. */
-static const size_t net_bench_payload_sizes[] = { 64U, 1024U, 1440U, 2048U, 4608U };
+/* Payload sizes bracketing real PQ flights: one small control message, two just
+ * under the Ethernet MTU, then segmented ones - roughly an ML-KEM public key,
+ * exactly one ML-DSA-87 signature, and the buffer maximum. */
+static const size_t net_bench_payload_sizes[] = {
+	64U, 1024U, 1440U, 2048U, 4627U, 4736U
+};
 
 /************************ Private Function Declarations ***********************/
 
+static int NetBench_Run(const BenchProvider_Request_t *const request);
+static void NetBench_ListCells(BenchProvider_CellVisitor_t visitor, void *user_context);
 static int NetBench_EchoOperation(void *context);
 static int NetBench_WaitForLink(void);
 static int NetBench_ConnectToPeer(int *const socket_fd);
 static void NetBench_PrintConnectDiagnostics(int rc, int error_number,
 					     int64_t elapsed_ms);
+static bool NetBench_FormatLabel(char *const label, size_t label_bytes,
+				 size_t payload_length_bytes);
+
+/************************ Public Variables ************************************/
+
+const BenchProvider_t NetBench_Provider = {
+	.name = NET_BENCH_PROVIDER_NAME,
+	.run = NetBench_Run,
+	.list_cells = NetBench_ListCells,
+};
 
 /************************ Public Functions ************************************/
 
-void NetBench_Run(void)
+void NetBench_Prepare(void)
 {
-	Bench_Stats_t stats = { 0 };
+	struct net_if *const iface = net_if_get_default();
+	int rc;
+
+	if (iface == NULL) {
+		return;
+	}
+	rc = net_if_down(iface);
+	if ((rc != 0) && (rc != -EALREADY)) {
+		printk("# WARNING: net_if_down rc=%d - network stack stays active "
+		       "during the crypto rows\n", rc);
+		return;
+	}
+	printk("# net: interface held down until the transport rows run\n");
+}
+
+/************************ Private Functions ***********************************/
+
+static int NetBench_Run(const BenchProvider_Request_t *const request)
+{
+	const uint32_t iterations =
+		BenchProvider_ResolveIterations(request, NET_BENCH_DEFAULT_ITERATION_COUNT);
+	Bench_Stats_t stats;
 	NetBench_EchoContext_t echo_context = { .socket_fd = -1,
 						.payload_length_bytes = 0U };
 	char label[NET_BENCH_LABEL_LENGTH_BYTES];
+	bool is_any_selected = false;
+	int rows = 0;
 	size_t fill_index;
 	size_t size_index;
 
+	if (!Bench_MatchesFilter(request->operation_filter, NET_BENCH_OP_ROUNDTRIP)) {
+		return 0;
+	}
+	for (size_index = 0U; size_index < ARRAY_SIZE(net_bench_payload_sizes); size_index++) {
+		if (NetBench_FormatLabel(label, sizeof(label),
+					 net_bench_payload_sizes[size_index]) &&
+		    Bench_MatchesFilter(request->scheme_filter, label)) {
+			is_any_selected = true;
+		}
+	}
+	if (!is_any_selected) {
+		return 0;
+	}
+
+	Bench_SetProvider(NET_BENCH_PROVIDER_NAME);
+
 	if (NetBench_WaitForLink() != 0) {
-		return;
+		return -1;
 	}
 	if (NetBench_ConnectToPeer(&echo_context.socket_fd) != 0) {
-		return;
+		return -2;
 	}
 
 	/* Non-constant, position-dependent pattern: a truncated or misaligned
@@ -150,12 +185,19 @@ void NetBench_Run(void)
 		net_bench_tx_buffer[fill_index] = (uint8_t)fill_index;
 	}
 
-	for (size_index = 0U; size_index < ARRAY_SIZE(net_bench_payload_sizes);
-	     size_index++) {
+	for (size_index = 0U; size_index < ARRAY_SIZE(net_bench_payload_sizes); size_index++) {
 		size_t payload_length_bytes = net_bench_payload_sizes[size_index];
 
-		/* The table and the buffers are edited independently; refuse an
-		 * oversized entry rather than run past the buffers. */
+		/* Truncation would merge two rows under one label. */
+		if (!NetBench_FormatLabel(label, sizeof(label), payload_length_bytes)) {
+			printk("# WARNING: label truncated for %u B - skipped\n",
+			       (unsigned int)payload_length_bytes);
+			continue;
+		}
+		if (!Bench_MatchesFilter(request->scheme_filter, label)) {
+			continue;
+		}
+		/* Table and buffers are edited independently. */
 		if (payload_length_bytes > sizeof(net_bench_tx_buffer)) {
 			printk("# WARNING: payload size %u B exceeds the %u B "
 			       "buffer - skipped\n",
@@ -168,29 +210,16 @@ void NetBench_Run(void)
 
 		/* Prove the exchange works before measuring it. */
 		if (NetBench_EchoOperation(&echo_context) != NET_BENCH_ECHO_OK) {
-			printk("SELFTEST FAIL (echo %u B)\n",
-			       (unsigned int)payload_length_bytes);
+			printk("SELFTEST FAIL (%s)\n", label);
 			continue;
 		}
-		printk("SELFTEST PASS (echo %u B)\n",
-		       (unsigned int)payload_length_bytes);
+		printk("SELFTEST PASS (%s)\n", label);
 
-		/* Truncation would silently merge two rows under one label, so
-		 * the buffer is sized for the longest possible size string and
-		 * the result is checked. */
-		if (snprintk(label, sizeof(label), "tcp-echo-%u",
-			     (unsigned int)payload_length_bytes) >= (int)sizeof(label)) {
-			printk("# WARNING: label truncated for %u B - skipped\n",
-			       (unsigned int)payload_length_bytes);
-			continue;
-		}
-
-		/* `label` is reused each iteration; Bench_RunOperation() copies
-		 * nothing, but it also finishes with the pointer before this
-		 * loop overwrites the buffer. */
-		(void)Bench_RunOperation(label, "roundtrip", NetBench_EchoOperation,
-					 &echo_context, NET_BENCH_ITERATION_COUNT,
-					 &stats);
+		/* The row copies the label, so reusing the buffer is safe. */
+		(void)Bench_RunOperation(label, NET_BENCH_OP_ROUNDTRIP,
+					 NetBench_EchoOperation, &echo_context,
+					 iterations, &stats);
+		rows++;
 	}
 
 	(void)zsock_close(echo_context.socket_fd);
@@ -198,9 +227,31 @@ void NetBench_Run(void)
 
 	printk("# net: done. These are BARE transport costs - subtract them "
 	       "when reporting handshake latency.\n");
+	return rows;
 }
 
-/************************ Private Functions ***********************************/
+static void NetBench_ListCells(BenchProvider_CellVisitor_t visitor, void *user_context)
+{
+	char label[NET_BENCH_LABEL_LENGTH_BYTES];
+	size_t size_index;
+
+	for (size_index = 0U; size_index < ARRAY_SIZE(net_bench_payload_sizes); size_index++) {
+		if (NetBench_FormatLabel(label, sizeof(label),
+					 net_bench_payload_sizes[size_index])) {
+			visitor(NET_BENCH_PROVIDER_NAME, label, NET_BENCH_OP_ROUNDTRIP,
+				user_context);
+		}
+	}
+}
+
+static bool NetBench_FormatLabel(char *const label, size_t label_bytes,
+				 size_t payload_length_bytes)
+{
+	int written = snprintk(label, label_bytes, NET_BENCH_LABEL_FORMAT,
+			       (unsigned int)payload_length_bytes);
+
+	return (written > 0) && ((size_t)written < label_bytes);
+}
 
 /**
  * @brief Send one payload and read exactly the same number of bytes back.
@@ -209,16 +260,12 @@ void NetBench_Run(void)
  * MTU arrives in several segments - so both directions loop until the full
  * exchange has completed.
  *
- * @param[in,out] context NetBench_EchoContext_t with a connected socket and the
- *                        payload length to exchange.
- *
  * @return NET_BENCH_ECHO_OK when the echo matched byte for byte.
  * @return NET_BENCH_ECHO_SEND_FAILED / NET_BENCH_ECHO_RECV_FAILED on a closed
  *         or failing socket.
  * @return NET_BENCH_ECHO_DATA_MISMATCH if the echoed bytes differ.
  *
- * @pre context is non-NULL and payload_length_bytes <= sizeof the buffers;
- *      guaranteed by NetBench_Run(), which validates before measuring.
+ * @pre payload_length_bytes <= sizeof the buffers; guaranteed by NetBench_Run().
  */
 static int NetBench_EchoOperation(void *context)
 {
@@ -264,7 +311,8 @@ static int NetBench_EchoOperation(void *context)
 }
 
 /**
- * @brief Wait for the default interface to come up and report its addressing.
+ * @brief Bring the default interface up, wait for the link and report its
+ *        addressing.
  *
  * @return 0 when the link is up with an IPv4 address, negative otherwise.
  */
@@ -277,9 +325,18 @@ static int NetBench_WaitForLink(void)
 	char netmask_text[NET_IPV4_ADDR_LEN];
 	char gateway_text[NET_IPV4_ADDR_LEN];
 	uint32_t poll_index;
+	int rc;
 
 	if (iface == NULL) {
 		printk("NET FAIL: no default interface (is the MAC enabled?)\n");
+		return -1;
+	}
+
+	/* Undo NetBench_Prepare(). -EALREADY just means it was never taken
+	 * down. */
+	rc = net_if_up(iface);
+	if ((rc != 0) && (rc != -EALREADY)) {
+		printk("NET FAIL: net_if_up rc=%d\n", rc);
 		return -1;
 	}
 
@@ -333,6 +390,7 @@ static int NetBench_ConnectToPeer(int *const socket_fd)
 	struct sockaddr_in peer_address = { 0 };
 	int64_t connect_start_ms;
 	int local_socket_fd;
+	int no_delay_option;
 	int rc;
 
 	if (socket_fd == NULL) {
@@ -365,8 +423,24 @@ static int NetBench_ConnectToPeer(int *const socket_fd)
 		return -3;
 	}
 
+	/* Disable Nagle's algorithm. Zephyr's TCP implements it, so a segmented
+	 * payload can hold its last partial segment until the previous one is
+	 * ACKed - and a Windows peer delays ACKs by up to 200 ms. That stall
+	 * would land inside the measured round trip and show up as a bimodal
+	 * tail on the large-payload rows. host/pqbench/server.py sets the same
+	 * option on its side. */
+	no_delay_option = 1;
+	rc = zsock_setsockopt(local_socket_fd, NET_IPPROTO_TCP, ZSOCK_TCP_NODELAY,
+			      &no_delay_option, sizeof(no_delay_option));
+	if (rc < 0) {
+		printk("NET FAIL: setsockopt(TCP_NODELAY) rc=%d errno=%d\n", rc,
+		       errno);
+		(void)zsock_close(local_socket_fd);
+		return -4;
+	}
+
 	*socket_fd = local_socket_fd;
-	printk("# net: connected\n");
+	printk("# net: connected (TCP_NODELAY)\n");
 	return 0;
 }
 
@@ -389,5 +463,3 @@ static void NetBench_PrintConnectDiagnostics(int rc, int error_number,
 	       "ECONNREFUSED(%d)=port closed\n",
 	       ETIMEDOUT, EHOSTUNREACH, ENETUNREACH, ECONNREFUSED);
 }
-
-#endif /* SCHEME_KIND_NET */

@@ -24,6 +24,14 @@ struct pqc_sign_impl {
 		    size_t mlen, const uint8_t *sk);
 	int (*verify)(const uint8_t *sig, size_t siglen, const uint8_t *m,
 		      size_t mlen, const uint8_t *pk);
+	/* FIPS 204 context-string forms (ctxlen <= 255). sign/verify above
+	 * are these with an empty context. */
+	int (*sign_ctx)(uint8_t *sig, size_t *siglen, const uint8_t *m,
+			size_t mlen, const uint8_t *ctx, size_t ctxlen,
+			const uint8_t *sk);
+	int (*verify_ctx)(const uint8_t *sig, size_t siglen,
+			  const uint8_t *m, size_t mlen, const uint8_t *ctx,
+			  size_t ctxlen, const uint8_t *pk);
 };
 
 extern const struct pqc_kem_impl pqc_kem_impls[];

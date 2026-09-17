@@ -85,10 +85,13 @@ const size_t pqc_kem_impl_count = 3;
 
 const struct pqc_sign_impl pqc_sign_impls[] = {
 	{ "ml-dsa-44", 1312, 2560, 2420,
-	  mldsa44_crypto_sign_keypair, mldsa44_sign_nocxt, mldsa44_verify_nocxt },
+	  mldsa44_crypto_sign_keypair, mldsa44_sign_nocxt, mldsa44_verify_nocxt,
+	  mldsa44_crypto_sign_signature_ctx, mldsa44_crypto_sign_verify_ctx },
 	{ "ml-dsa-65", 1952, 4032, 3309,
-	  mldsa65_crypto_sign_keypair, mldsa65_sign_nocxt, mldsa65_verify_nocxt },
+	  mldsa65_crypto_sign_keypair, mldsa65_sign_nocxt, mldsa65_verify_nocxt,
+	  mldsa65_crypto_sign_signature_ctx, mldsa65_crypto_sign_verify_ctx },
 	{ "ml-dsa-87", 2592, 4896, 4627,
-	  mldsa87_crypto_sign_keypair, mldsa87_sign_nocxt, mldsa87_verify_nocxt },
+	  mldsa87_crypto_sign_keypair, mldsa87_sign_nocxt, mldsa87_verify_nocxt,
+	  mldsa87_crypto_sign_signature_ctx, mldsa87_crypto_sign_verify_ctx },
 };
 const size_t pqc_sign_impl_count = 3;

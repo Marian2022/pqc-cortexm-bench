@@ -1,0 +1,19 @@
+# Host-side tooling for pqc-cortexm-bench: the PQC Bench app and the CLI.
+# Python 3.10+.   Install:  pip install -r host/requirements.txt
+
+# Talking to the board (serial capture, ST-LINK port detection).
+pyserial>=3.5
+
+# Charts, for the app's Results page and the figures in a run's report.
+# Reports and tables are plain Python - pandas and tabulate are no longer used.
+matplotlib>=3.7
+
+# The desktop app (host/pq_bench_gui.py). The engine and host/pq_bench.py work
+# without it, so skip it if you only need headless runs.
+PySide6>=6.5
+
+# --- development only -------------------------------------------------------
+# Needed to run the checks (python scripts/check.py) and to package the app
+# (python scripts/build_app.py). Not needed just to use the bench.
+pytest>=8.0
+pyinstaller>=6.0

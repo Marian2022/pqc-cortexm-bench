@@ -1,10 +1,7 @@
 /*******************************************************************************
  * File name:   led_play.h
  *
- * Description: Public interface of LedPlay - the board bring-up smoke test
- *              built for SCHEME=ledtest.
- *
- * License:     Apache-2.0
+ * Description: LedPlay - board bring-up smoke test (IMAGE=ledtest).
  *
  * SPDX-License-Identifier: Apache-2.0
  ******************************************************************************/
@@ -13,18 +10,8 @@
 
 /************************ Public Functions ************************************/
 
-/**
- * @brief Run a continuous light play across the NUCLEO-H753ZI user LEDs.
- *
- * The first smoke test for a fresh board: if the LEDs dance, the image flashed,
- * the clock tree is up and Zephyr is scheduling, so later bench output can be
- * trusted.
- *
- * @note Does not return while at least one LED is usable - the animation loops
- *       until the board is reset. Returns immediately, after printing a
- *       diagnostic, when no LED could be brought up.
- * @note Only defined when SCHEME_KIND_LEDS is set.
- */
+/* Animates the user LEDs until reset; returns immediately if no LED is usable.
+ * If the LEDs dance, the image flashed and Zephyr is scheduling. */
 void LedPlay_Run(void);
 
 #endif /* COMPARE_PQC_LED_PLAY_H_ */

@@ -1,35 +1,47 @@
 /* SPDX-License-Identifier: Apache-2.0
  *
  * Scripted randombytes() for the on-device official NIST KAT
- * (CONFIG_PQM4_GLUE_NISTKAT). Instead of a PRNG, it returns bytes from a
- * caller-set feed buffer, so nistkat.c can inject the fixed ACVP seeds
- * (d||z for KeyGen, m for Encaps) and make pqm4's crypto_kem_* reproduce the
- * official ek/dk/c/K byte-for-byte.
+ * (CONFIG_PQM4_GLUE_RNG_NIST_SCRIPTED, IMAGE=kat). Instead of a PRNG it returns
+ * bytes from a caller-set feed, so kat/nistkat.c can inject the fixed ACVP
+ * inputs (ML-KEM d||z and m, ML-DSA seed and rnd) and pqm4's own API reproduces
+ * NIST's expected outputs byte for byte.
  *
- * The build compiles EXACTLY ONE randombytes provider (see CMakeLists.txt):
- * this one, randombytes_kat.c (surf PRNG), or randombytes.c (real CSPRNG).
- * NEVER ship a NISTKAT image - the RNG output is fully attacker-predictable.
+ * Exactly one randombytes() provider is compiled (see CMakeLists.txt). NEVER
+ * use this one outside the KAT image - its output is fully predictable, and the
+ * build refuses to combine it with any benchmarking image.
  */
 
 #include <stddef.h>
 #include <stdint.h>
 
-static const uint8_t *g_feed;
-static size_t g_feed_len;
-static size_t g_feed_pos;
+#include "nistkat.h"
+#include "randombytes.h"
 
-/* Point randombytes() at the next scripted seed; resets the read cursor. */
-void nistkat_feed_set(const uint8_t *buf, size_t len)
+static const uint8_t *nistkat_feed_data;
+static size_t nistkat_feed_length;
+static size_t nistkat_feed_position;
+
+void NistKat_SetRandomFeed(const uint8_t *const data, size_t length)
 {
-	g_feed = buf;
-	g_feed_len = len;
-	g_feed_pos = 0;
+	nistkat_feed_data = data;
+	nistkat_feed_length = length;
+	nistkat_feed_position = 0U;
 }
 
-int randombytes(uint8_t *x, size_t xlen)
+/* Reads past the end of the feed return zero bytes - which is also exactly the
+ * 32-byte rnd that FIPS 204 defines for deterministic ML-DSA signing. */
+int randombytes(uint8_t *buf, size_t n)
 {
-	for (size_t i = 0; i < xlen; i++) {
-		x[i] = (g_feed && g_feed_pos < g_feed_len) ? g_feed[g_feed_pos++] : 0;
+	size_t index;
+
+	for (index = 0U; index < n; index++) {
+		if ((nistkat_feed_data != NULL) &&
+		    (nistkat_feed_position < nistkat_feed_length)) {
+			buf[index] = nistkat_feed_data[nistkat_feed_position];
+			nistkat_feed_position++;
+		} else {
+			buf[index] = 0U;
+		}
 	}
 	return 0;
 }

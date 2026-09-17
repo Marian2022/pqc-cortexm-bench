@@ -65,100 +65,119 @@ git -C zephyr status && git -C pqm4 status          # must show no changes
 
 ## Build, flash, benchmark
 
-One firmware image = one scheme (selected via `-DSCHEME`, pqm4 convention). Run from the repo root;
-the app source dir is the current directory (`.`). `-p` forces a pristine rebuild - always use it
-when changing `-DSCHEME`.
+**One image holds every scheme.** `-DIMAGE=<name>` selects which providers an image carries;
+which algorithm and operation is measured is chosen at RUN time over the serial port, so
+changing what you measure never needs a rebuild. Run from the repo root (`.` is the app dir).
+
+| IMAGE | Contains |
+|---|---|
+| `unified` | pqm4 (all six schemes) + wolfCrypt + Mbed TLS PSA + TCP transport - the measurement instrument |
+| `all` | pqm4 only |
+| `classic` | Mbed TLS PSA only: RSA-2048 and ECDSA P-256 |
+| `wolf-all` | wolfCrypt only |
+| `net-test` | Ethernet and the bare TCP round trip |
+| `kat` | Correctness only: NIST ACVP vectors plus classical known answers, scripted RNG |
+| `ledtest` | Board bring-up light show, no crypto |
 
 ```powershell
-# Board bring-up smoke test (no crypto): light play across LD1 green / LD2 yellow / LD3 red.
-# Flash this FIRST on a fresh board - if the LEDs dance, the toolchain, flash, clock tree, and
-# scheduler all work, so bench numbers can be trusted.
-west build -b nucleo_h753zi . -p -- -DSCHEME=ledtest
+# Board bring-up smoke test - flash this FIRST on a fresh board.
+west build -b nucleo_h753zi . -p always -- -DIMAGE=ledtest
 
-# PQC - ML-KEM / ML-DSA at any level
-west build -b nucleo_h753zi . -p -- -DSCHEME=ml-kem-768
+# The measurement image.
+west build -b nucleo_h753zi . -d build/unified -p always -- -DIMAGE=unified
 
 # Flash (SDK-bundled OpenOCD). Plain `west flash` uses the board default runner
 # (stm32cubeprogrammer), which needs STM32CubeProgrammer installed.
-west flash --runner openocd
+west flash -d build/unified --runner openocd
 ```
 
-Valid `SCHEME`: `ledtest`, `ml-kem-512|768|1024`, `ml-dsa-44|65|87`, `rsa-2048`, `ecdsa-p256`.
-(`rsa-2048` / `ecdsa-p256` do not build yet - see First-build caveats.)
-
-Each crypto image self-tests before benchmarking and prints `SELFTEST PASS/FAIL` (see O1 below).
-Bench results then stream over the ST-Link VCP UART as a self-describing CSV - every row carries
-the clock, cache and silicon state it was measured under, so a row is reproducible on its own:
+After boot the board offers a command window, then either serves commands or runs its full
+autorun sequence and idles - still listening, so the app can attach at any time:
 
 ```
-# board: cpu=480000000 Hz icache=1(cfg 1) dcache=1(cfg 1) flash_ws=2 dev=0x450 rev=0x2003
-kind,scheme,op,cpu_hz,icache,dcache,flash_ws,rev,iters,min,mean,p50,p95,p99,max,cv_ppm,first,stack,rc
-OP,ml-kem-768,keygen,480000000,1,1,2,8195,100,519140,521489,520377,...,6696,0
+# ready: send CMD within 3000 ms for command mode
+ID / INFO / RUN <provider> <scheme> <op> [iters] / MEM / KAT / BYE
 ```
 
-Read the VCP (115200 8N1) with the VS Code **Serial Monitor** extension
-(`ms-vscode.vscode-serial-monitor`) or `python -m serial.tools.miniterm <COMx> 115200`. The VCP and
-the SWD flash channel are independent, so you can keep the monitor open across `west flash`. For
-anything beyond a single image, use the host tooling below instead of copy-pasting the console.
+Bench results stream over the ST-Link VCP UART as a self-describing CSV - every row carries the
+clock, cache and silicon state it was measured under, so a row is reproducible on its own:
 
-## Host tooling: automated sweeps and reports
+```
+# board: cpu=480000000 Hz icache=1(cfg 1) dcache=1(cfg 1) flash_ws=4 dev=0x450 rev=0x2003
+kind,provider,scheme,op,cpu_hz,icache,dcache,flash_ws,rev,iters,min,mean,p50,p95,p99,max,cv_ppm,first,stack,rc,image,heap,warmup
+OP,pqm4,ml-kem-768,keygen,480000000,1,1,4,8195,100,519140,521489,520377,...,6696,0,unified,,0
+```
 
-`host/pqbench/` is the headless benchmark engine (build -> flash -> capture -> parse -> report),
-with two front ends over it - a CLI and a Qt GUI - so anything you can click stays scriptable.
+Read the VCP (115200 8N1) with the VS Code **Serial Monitor** extension or
+`python -m serial.tools.miniterm <COMx> 115200`. For anything beyond a quick look, use the app.
+
+## Host tooling: the PQC Bench app
+
+`host/pqbench/` is the headless engine (build -> flash -> verify -> measure -> report) with two
+front ends over it, so anything you can click stays scriptable.
 Install once: `pip install -r host/requirements.txt`.
 
 ```powershell
-python host/pq_bench_gui.py                      # the GUI (needs PySide6)
+python host/pq_bench_gui.py          # the desktop app
+python scripts/build_app.py          # package it: dist/PQC-Bench/PQC-Bench.exe
 ```
 
-Four tabs: **Configuration** (pick algorithms, operations, serial port) -> **Run Tests** (test
-matrix, live device log, progress, stop) -> **Results** (table + export CSV/JSON + generate report)
--> **Settings** (board, west, flash runner, timeout).
+The app walks through the work in order - **Home** (board, toolchain and what is built) ->
+**Firmware** (build/flash, live log, footprint per component) -> **Verify** (NIST vectors on the
+board) -> **Measure** (pick cells, live results) -> **Results** (tables, charts, report). Plus a
+**Console** serial terminal, the **Transport server**, and **Settings**.
 
-The same runs, headlessly:
+The same work, headlessly:
 
 ```powershell
-python host/pq_bench.py list                     # the scheme catalog (ops, sizes, WSL-only flags)
-python host/pq_bench.py plan --native            # preview the matrix - no board needed
-python host/pq_bench.py run --port COM4 --native --report
-python host/pq_bench.py report                   # (re)build report.md + tables/ + figures/
+python host/pq_bench.py doctor                       # tools, board, images
+python host/pq_bench.py build --image unified --flash
+python host/pq_bench.py verify --port COM4 --flash   # known-answer tests
+python host/pq_bench.py measure --port COM4 --provider pqm4 --iterations 1000 --report
+python host/pq_bench.py runs ; python host/pq_bench.py report --latest
 ```
 
-`run` builds and flashes each image in turn, captures its autorun output, and **verifies the boot
-banner reports the scheme that was requested** - measuring a stale image is the one failure that
-silently yields plausible-but-wrong numbers. Results land in `results/primitives-<stamp>/`
-(`primitives.csv`, `primitives.json`, per-scheme `.log`, archived `.config` + `zephyr.map`, and
-`provenance.json` with the west/git state). Add `--no-build` to reuse existing `build/<scheme>`
-dirs, `--no-flash` to measure the image already on the board.
+Before measuring, the app asks the board `ID` and refuses to continue if it is not running the
+image the plan names - measuring a stale image is the one failure that silently yields
+plausible-but-wrong numbers. Results land in `results/<stamp>[-label]/` with `primitives.csv`,
+`footprint.csv`, the full serial transcript, the archived `.config` and `zephyr.map`, and
+`provenance.json` (west/git state, toolchain, device identity). Rows are written after every
+board command, so a timeout or Stop still leaves the finished rows on disk.
 
-The `energy_uj` / `avg_power_mw` columns exist but stay blank until the PPK2 work: the engine
-brackets every measured window in a `PowerController` (`host/pqbench/power.py`), so adding energy
+The `energy_uj` / `avg_power_mw` columns exist but stay blank until the PPK2 work: the runner
+brackets each measured window in a `PowerController` (`host/pqbench/power.py`), so adding energy
 means implementing one class and nothing else changes.
 
-Note: every scheme now builds on native Windows. `modules/pqc_core` vendors the pqm4 sources with
-all 258 symlinks resolved into real files, so the git-symlink problem that used to force a WSL
-build is gone (see `modules/pqc_core/UPSTREAM.md` for provenance and per-file hashes). Build one
-scheme with `-DSCHEME=ml-kem-768`, or all six PQC schemes into a single image with `-DSCHEME=all`,
-where they are selected at run time.
+Full detail: [`docs/host-app.md`](docs/host-app.md).
 
 ## Cache configurations (H7 methodology)
 
 Measure both, per `../Plan_Bench_PQC_3luni.md`:
-- **deterministic** (comparable to Cortex-M4 literature): set `CONFIG_ICACHE=n`, `CONFIG_DCACHE=n`
-- **realistic** (real H7 use, default): both `=y`
+- **realistic** (real H7 use, default): caches on
+- **deterministic** (comparable to Cortex-M4 literature): add `-DPQC_CACHE=off`, which layers
+  `conf/cache-off.conf` and builds into `build/<image>-cacheoff`
 
-Edit `boards/nucleo_h753zi.conf`.
+In the app, tick both boxes under *Configurations* on the Measure page and each is built,
+flashed and measured in turn. Every row records the cache state read from `SCB->CCR`, not from
+Kconfig, so a row can never claim a configuration it was not measured under.
 
 ## Correctness validation (O1)
 
-Every crypto image validates before benchmarking (`main.c` gates the bench on it):
+Correctness lives in its own image, `kat`, whose RNG is scripted - it replays fixed inputs and
+never produces benchmark numbers:
 
-- **Round-trip self-test** (`pqc_selftest()` in `modules/pqm4_glue/pqc_glue.c`): KEM
-  keypair -> encap -> decap with shared-secret agreement; SIGN sign -> verify plus a tamper-reject
-  negative test. Prints `SELFTEST PASS/FAIL`. No determinism required.
-- **NIST KAT** (build with `-DCONFIG_PQM4_GLUE_KAT=y`): swaps in a deterministic PRNG, replays
-  pqm4's own testvectors sequence, SHAKE256-hashes the stream, and prints a digest to compare
-  against pqm4's `testvectors-host` on the PC. Full workflow in [`src/kat/README.md`](src/kat/README.md).
+- **NIST ACVP known-answer tests** for all six pqm4 schemes: ML-KEM key generation, encapsulation
+  and decapsulation; ML-DSA key generation, signing (deterministic and hedged) and verification,
+  including negative cases that must fail. Every field is byte-compared against NIST's expected
+  answer and reported per scheme.
+- **Classical known answers**: RFC 6979 deterministic ECDSA P-256 and RSA-2048 PKCS#1 v1.5,
+  verified on the board against vectors generated on the PC.
+- **Round-trip gates** run inside the measuring images too, before any scheme is benchmarked:
+  KEM encap/decap agreement, and sign/verify plus a tamper-reject negative test. A scheme that
+  fails its gate is reported and skipped rather than measured.
+
+Run it from the app (Verify page) or with `python host/pq_bench.py verify --port COM4 --flash`.
+The verdict, every checked field and the full transcript are saved as a run in `results/`.
 
 ## First-build caveats
 
@@ -168,9 +187,8 @@ pqm4 is pinned (see below) and `modules/pqm4_glue/CMakeLists.txt` is wired to th
 the CMake fails with the expected path. Set `CONFIG_PQM4_GLUE_LOWRAM=y` to use pqm4's low-RAM
 `m4fstack` variant (e.g. if ML-DSA-87 overflows the stack); pqm4 ships no portable-C fallback.
 
-**Classical baselines do not build yet.** `rsa-2048` / `ecdsa-p256` need their Mbed TLS
-configuration reworked for Zephyr 4.4's PSA crypto model (the legacy `CONFIG_MBEDTLS_*_C` symbols no
-longer exist), and `src/baseline_classic.c` likely ported to the PSA API - an O3 follow-up.
+The classical baselines use Zephyr 4.4's PSA crypto model (`conf/mbedtls.conf`, `PSA_WANT_*`);
+the legacy `CONFIG_MBEDTLS_*_C` symbols no longer exist and must not be reintroduced.
 
 ## Pinned revisions
 

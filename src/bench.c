@@ -1,15 +1,12 @@
 /*******************************************************************************
  * File name:   bench.c
  *
- * Description: Implementation of Bench - DWT cycle counting, trigger GPIO and
- *              self-describing CSV output.
+ * Description: Implementation of Bench - DWT cycle counting, per-row stack and
+ *              heap attribution, trigger GPIO and self-describing CSV output.
  *
- *              Shared by the PQC (pqm4, wolfCrypt), classical (Mbed TLS PSA)
- *              and transport benchmarks, so that every number this firmware
- *              reports was produced by the same measurement path and is
- *              apples-to-apples across providers.
- *
- * License:     Apache-2.0
+ *              Shared by every provider, so all reported numbers come from the
+ *              same measurement path and stay comparable. The arithmetic lives
+ *              in bench_stats.c, where it is unit-tested on the host.
  *
  * SPDX-License-Identifier: Apache-2.0
  ******************************************************************************/
@@ -19,81 +16,152 @@
 #include "bench.h"
 
 #include <inttypes.h>
+#include <stdarg.h>
+#include <stddef.h>
+#include <string.h>
 
 #include <zephyr/kernel.h>
-#include <zephyr/sys/printk.h>
+#include <zephyr/device.h>
 #include <zephyr/drivers/gpio.h>
+#include <zephyr/sys/iterable_sections.h>
+#include <zephyr/sys/printk.h>
+#include <zephyr/sys/sys_heap.h>
+
+#include "cortexm_dwt.h"
+#include "image_features.h"
 
 /************************ Defines *********************************************/
 
-/* Cortex-M CoreDebug + DWT. Addressed numerically rather than through CMSIS so
- * that this file does not depend on the SoC HAL headers being on the include
- * path for every SCHEME. Addresses are architectural (ARMv7-M), not vendor
- * specific. */
-#define DWT_CTRL_ADDRESS   0xE0001000UL
-#define DWT_CYCCNT_ADDRESS 0xE0001004UL
-#define DEMCR_ADDRESS      0xE000EDFCUL
-
-#define DEMCR_TRCENA_MASK       (1UL << 24) /* Enables the whole DWT unit. */
-#define DWT_CTRL_CYCCNTENA_MASK (1UL << 0)
-
-/* STM32H7 configuration sources.
- *
- * DBGMCU on STM32H7 is at 0x5C001000 (RM0433); the 0xE0042000 used on F1/F4
- * reads back 0 here, which is exactly the kind of silent wrong-board reading
- * this banner exists to prevent. */
-#define SCB_CCR_ADDRESS       0xE000ED14UL
-#define SCB_CCR_IC_MASK       (1UL << 17) /* I-cache enable. */
-#define SCB_CCR_DC_MASK       (1UL << 16) /* D-cache enable. */
+/* STM32H7 configuration sources. These addresses are NOT architectural: on any
+ * other SoC they read garbage (e.g. the F1/F4 DBGMCU at 0xE0042000 reads back 0
+ * on H7), which would attach silently wrong provenance to every row. So a port
+ * must fail to compile here rather than run. */
+#if defined(CONFIG_SOC_SERIES_STM32H7X)
+/* DBGMCU on STM32H7 is at 0x5C001000 (RM0433). */
 #define DBGMCU_IDCODE_ADDRESS 0x5C001000UL
 #define FLASH_ACR_ADDRESS     0x52002000UL
+#else
+#error "bench.c reads STM32H7 DBGMCU/FLASH registers - port Bench_ReadBoardConfiguration() for this SoC"
+#endif
+
+/* Architectural (ARMv7-M) System Control Block. */
+#define SCB_CCR_ADDRESS 0xE000ED14UL
+#define SCB_CCR_IC_MASK (1UL << 17) /* I-cache enable. */
+#define SCB_CCR_DC_MASK (1UL << 16) /* D-cache enable. */
 
 #define DBGMCU_DEVICE_ID_MASK    0x00000FFFUL
 #define DBGMCU_REVISION_ID_SHIFT 16U
 #define DBGMCU_REVISION_ID_MASK  0x0000FFFFUL
 #define FLASH_ACR_LATENCY_MASK   0x0000000FUL
 
-/* DWT CYCCNT is 32 bit; it wraps every 2^32 cycles (about 8.95 s at 480 MHz).
- * RSA-2048 key generation in software can plausibly exceed that, so the wrap is
- * detected and corrected rather than assumed away. */
-#define CYCLE_COUNTER_WRAP_SPAN 0x100000000ULL
-
-/* Largest deviation whose square still fits in uint64_t: (2^32-1)^2 < 2^64. */
-#define MAXIMUM_SQUARABLE_DEVIATION 0xFFFFFFFFULL
-
-#define PARTS_PER_MILLION 1000000ULL
-#define MILLISECONDS_PER_SECOND 1000U
-
-/* Iterations of the busy loop used to prove the cycle counter advances. Large
- * enough that the elapsed count cannot be mistaken for zero, small enough to
- * add no perceptible boot delay. */
+/* Iterations of the busy loop used to prove the cycle counter advances. */
 #define CYCLE_COUNTER_PROBE_ITERATIONS 1000
 
-#define PERCENTILE_95 95U
-#define PERCENTILE_99 99U
-#define PERCENT_SCALE 100U
+/* Row marker on the trigger pin: two pulses of this width, long enough for a
+ * 100 kSa/s PPK2 digital channel to resolve them (T1.4.5). */
+#define ROW_MARKER_PULSE_COUNT 2U
+#define ROW_MARKER_PULSE_US    2000U
+
+/* More wraps than this in one call means more than about 2.5 hours at 480 MHz
+ * - implausible for any measured operation, so the uptime-based correction is
+ * suspect and the row is flagged. */
+#define IMPLAUSIBLE_WRAP_COUNT 1000U
+
+#define MAXIMUM_HEAP_PROBES 4U
+
+/* CONFIG_INIT_STACKS fill value (zephyr/kernel/thread.c). */
+#define STACK_FILL_BYTE 0xAAU
+
+/* Longest row: 3 names (61) + 6 cycle counts (120) + 10 small fields (110) +
+ * image (32) + 22 separators - with headroom. */
+#define ROW_BUFFER_BYTES 384U
+
+#if defined(CONFIG_INIT_STACKS) && defined(CONFIG_THREAD_STACK_INFO)
+#define BENCH_CAN_MEASURE_STACK 1
+#else
+#define BENCH_CAN_MEASURE_STACK 0
+#endif
+
+/************************ Types ***********************************************/
+
+typedef enum {
+	BENCH_COLUMN_TAG,          /* literal "OP" */
+	BENCH_COLUMN_TEXT,         /* NUL-terminated char array member */
+	BENCH_COLUMN_BOOL,
+	BENCH_COLUMN_U8,
+	BENCH_COLUMN_U16,
+	BENCH_COLUMN_U32,
+	BENCH_COLUMN_U64,
+	BENCH_COLUMN_PERCENTILE,   /* uint64_t, blank when percentiles invalid */
+	BENCH_COLUMN_OPTIONAL_U32, /* blank when BENCH_NOT_MEASURED */
+	BENCH_COLUMN_INT,
+	BENCH_COLUMN_IMAGE         /* PQC_IMAGE_NAME */
+} Bench_ColumnKind_t;
+
+typedef struct {
+	const char *name;
+	Bench_ColumnKind_t kind;
+	size_t offset;             /* into Bench_Stats_t; unused for TAG/IMAGE */
+} Bench_Column_t;
 
 /************************ Private Macros **************************************/
 
-/* Read/write of a memory-mapped 32-bit register.
- *
- * MISRA deviation (integer-to-pointer cast, likely Rule 11.4/11.6): unavoidable
- * for fixed-address peripheral registers. Confined to these two macros so the
- * deviation is reviewable in one place; the volatile qualifier prevents the
- * compiler from caching or reordering the accesses. Written as macros rather
- * than inline functions only because the address must stay a compile-time
- * constant expression. */
-#define REGISTER_READ(address)         (*(volatile uint32_t *)(address))
-#define REGISTER_WRITE(address, value) (*(volatile uint32_t *)(address) = (value))
+/* The ONE definition of the CSV schema. Header and rows are both generated
+ * from bench_columns[]; host/tests/test_csv_schema.py reads these
+ * BENCH_COLUMN("...") names and checks them against host/pqbench/metrics.py.
+ * New columns go at the END so older parsers keep their positions. */
+#define BENCH_COLUMN(column_name, column_kind, member) \
+	{ (column_name), (column_kind), offsetof(Bench_Stats_t, member) }
+#define BENCH_COLUMN_CONSTANT(column_name, column_kind) \
+	{ (column_name), (column_kind), 0U }
 
 /************************ Private Variables ***********************************/
 
+static const Bench_Column_t bench_columns[] = {
+	BENCH_COLUMN_CONSTANT("kind", BENCH_COLUMN_TAG),
+	BENCH_COLUMN("provider", BENCH_COLUMN_TEXT, provider_name),
+	BENCH_COLUMN("scheme", BENCH_COLUMN_TEXT, scheme_name),
+	BENCH_COLUMN("op", BENCH_COLUMN_TEXT, operation_name),
+	BENCH_COLUMN("cpu_hz", BENCH_COLUMN_U32, cpu_hz),
+	BENCH_COLUMN("icache", BENCH_COLUMN_BOOL, is_icache_enabled_hw),
+	BENCH_COLUMN("dcache", BENCH_COLUMN_BOOL, is_dcache_enabled_hw),
+	BENCH_COLUMN("flash_ws", BENCH_COLUMN_U8, flash_wait_states),
+	BENCH_COLUMN("rev", BENCH_COLUMN_U16, revision_id),
+	BENCH_COLUMN("iters", BENCH_COLUMN_U32, iteration_count),
+	BENCH_COLUMN("min", BENCH_COLUMN_U64, cycles_minimum),
+	BENCH_COLUMN("mean", BENCH_COLUMN_U64, cycles_mean),
+	BENCH_COLUMN("p50", BENCH_COLUMN_PERCENTILE, cycles_p50),
+	BENCH_COLUMN("p95", BENCH_COLUMN_PERCENTILE, cycles_p95),
+	BENCH_COLUMN("p99", BENCH_COLUMN_PERCENTILE, cycles_p99),
+	BENCH_COLUMN("max", BENCH_COLUMN_U64, cycles_maximum),
+	BENCH_COLUMN("cv_ppm", BENCH_COLUMN_U32, coefficient_of_variation_ppm),
+	BENCH_COLUMN("first", BENCH_COLUMN_U64, cycles_first),
+	BENCH_COLUMN("stack", BENCH_COLUMN_OPTIONAL_U32, stack_used_bytes),
+	BENCH_COLUMN("rc", BENCH_COLUMN_INT, last_operation_rc),
+	BENCH_COLUMN_CONSTANT("image", BENCH_COLUMN_IMAGE),
+	BENCH_COLUMN("heap", BENCH_COLUMN_OPTIONAL_U32, heap_used_bytes),
+	BENCH_COLUMN("warmup", BENCH_COLUMN_U32, warmup_count),
+};
+
 static Bench_BoardConfig_t bench_board_config;
 
-/* Sample buffer. Static, not automatic: 1024 * 8 B would be 8 KiB of stack, and
- * the stack high-water figure this harness reports must measure the operation
- * under test, not the harness itself. */
-static uint64_t bench_sample_cycles[BENCH_MAXIMUM_SAMPLE_COUNT];
+/* Implementation currently under measurement. "unknown" rather than NULL so a
+ * caller that forgets to set it produces an obviously wrong column instead of
+ * a crash. Copied into each row, so it only has to outlive the next measure. */
+static const char *bench_provider_name = "unknown";
+
+/* Set by the command loop; polled between rows. See Bench_SetInterruptPoll(). */
+static bool (*bench_interrupt_poll)(void);
+static bool bench_is_aborted;
+
+/* Sample buffer. Static, not automatic: 1024 * 8 B would be 8 KiB of stack,
+ * which would land in the very stack figure this harness reports. */
+static uint64_t bench_sample_cycles[CONFIG_PQC_BENCH_MAX_SAMPLES];
+
+static char bench_row_buffer[ROW_BUFFER_BYTES];
+
+static const Bench_HeapProbe_t *bench_heap_probes[MAXIMUM_HEAP_PROBES];
+static size_t bench_heap_probe_count;
 
 /* Optional bench-trigger GPIO, declared by the board overlay. Absent -> the
  * toggle compiles to nothing. */
@@ -107,20 +175,46 @@ static bool bench_is_trigger_ready;
 #define BENCH_HAS_TRIGGER 0
 #endif
 
+#if defined(CONFIG_SYS_HEAP_RUNTIME_STATS)
+static size_t bench_kernel_heap_allocated_at_begin;
+#endif
+
 /************************ Private Function Declarations ***********************/
 
-static inline uint32_t Bench_ReadCycleCounter(void);
 static void Bench_SetTrigger(bool is_active);
-static void Bench_SortAscending(uint64_t *const values, uint32_t value_count);
-static uint64_t Bench_IntegerSquareRoot(uint64_t value);
-static uint32_t Bench_GetStackUsedBytes(void);
-static uint64_t Bench_ReconstructCycleDelta(uint32_t raw_delta_cycles,
-					    int64_t elapsed_ms);
-static uint32_t Bench_CalculateCvPpm(const uint64_t *const samples,
-				     uint32_t sample_count,
-				     uint64_t mean_cycles);
+static void Bench_PulseRowMarker(void);
+static bool Bench_CopyName(char *const destination, size_t destination_bytes,
+			   const char *const source);
+static uint64_t Bench_TimeOneCall(const Bench_Operation_t *const operation,
+				  int *const operation_rc,
+				  uint64_t *const wrap_count);
+static uintptr_t Bench_PaintUnusedStack(void);
+static uint32_t Bench_ReadStackSincePaint(uintptr_t reference_address);
+static void Bench_BeginHeapProbes(void);
+static uint32_t Bench_EndHeapProbes(void);
+static bool Bench_AppendField(size_t *const used_bytes, const char *const format, ...);
+static void Bench_PrintProtocolConfiguration(void);
+static void Bench_PrintEntropyConfiguration(void);
+
+#if defined(CONFIG_SYS_HEAP_RUNTIME_STATS)
+static void Bench_KernelHeapBegin(void);
+static bool Bench_KernelHeapEnd(size_t *const peak_bytes);
+
+static const Bench_HeapProbe_t bench_kernel_heap_probe = {
+	.name = "k_heap",
+	.begin = Bench_KernelHeapBegin,
+	.end = Bench_KernelHeapEnd,
+};
+#endif
 
 /************************ Public Functions ************************************/
+
+void Bench_SetProvider(const char *const provider_name)
+{
+	if (provider_name != NULL) {
+		bench_provider_name = provider_name;
+	}
+}
 
 Bench_Status_t Bench_ReadBoardConfiguration(Bench_BoardConfig_t *const board_config)
 {
@@ -130,19 +224,19 @@ Bench_Status_t Bench_ReadBoardConfiguration(Bench_BoardConfig_t *const board_con
 		return BENCH_STATUS_INVALID_ARGUMENT;
 	}
 
-	idcode = REGISTER_READ(DBGMCU_IDCODE_ADDRESS);
+	idcode = CORTEXM_REGISTER_READ(DBGMCU_IDCODE_ADDRESS);
 
 	board_config->cpu_hz = (uint32_t)sys_clock_hw_cycles_per_sec();
 	board_config->is_icache_enabled_hw =
-		(REGISTER_READ(SCB_CCR_ADDRESS) & SCB_CCR_IC_MASK) != 0UL;
+		(CORTEXM_REGISTER_READ(SCB_CCR_ADDRESS) & SCB_CCR_IC_MASK) != 0UL;
 	board_config->is_dcache_enabled_hw =
-		(REGISTER_READ(SCB_CCR_ADDRESS) & SCB_CCR_DC_MASK) != 0UL;
+		(CORTEXM_REGISTER_READ(SCB_CCR_ADDRESS) & SCB_CCR_DC_MASK) != 0UL;
 	board_config->is_icache_enabled_kconfig = IS_ENABLED(CONFIG_ICACHE);
 	board_config->is_dcache_enabled_kconfig = IS_ENABLED(CONFIG_DCACHE);
 	/* Masked to 4 bits and 12/16 bits respectively, so every narrowing cast
 	 * below is provably in range for its destination type. */
 	board_config->flash_wait_states =
-		(uint8_t)(REGISTER_READ(FLASH_ACR_ADDRESS) & FLASH_ACR_LATENCY_MASK);
+		(uint8_t)(CORTEXM_REGISTER_READ(FLASH_ACR_ADDRESS) & FLASH_ACR_LATENCY_MASK);
 	board_config->device_id = (uint16_t)(idcode & DBGMCU_DEVICE_ID_MASK);
 	board_config->revision_id =
 		(uint16_t)((idcode >> DBGMCU_REVISION_ID_SHIFT) & DBGMCU_REVISION_ID_MASK);
@@ -168,18 +262,16 @@ void Bench_PrintBoardConfiguration(void)
 		printk("# WARNING: CONFIG_DCACHE=y but SCB.CCR.DC=0 "
 		       "(Zephyr #45739) - D-cache is OFF in hardware\n");
 	}
+
+	Bench_PrintProtocolConfiguration();
+	Bench_PrintEntropyConfiguration();
 }
 
 Bench_Status_t Bench_Initialize(void)
 {
 	Bench_Status_t status = BENCH_STATUS_OK;
 
-	/* TRCENA must be set before DWT registers respond; CYCCNT is zeroed
-	 * first so the counter starts from a known point. */
-	REGISTER_WRITE(DEMCR_ADDRESS, REGISTER_READ(DEMCR_ADDRESS) | DEMCR_TRCENA_MASK);
-	REGISTER_WRITE(DWT_CYCCNT_ADDRESS, 0UL);
-	REGISTER_WRITE(DWT_CTRL_ADDRESS,
-		       REGISTER_READ(DWT_CTRL_ADDRESS) | DWT_CTRL_CYCCNTENA_MASK);
+	CortexmDwt_EnableCycleCounter();
 
 #if BENCH_HAS_TRIGGER
 	bench_is_trigger_ready = false;
@@ -199,12 +291,16 @@ Bench_Status_t Bench_Initialize(void)
 	/* Cannot fail: the destination is a valid module-static object. */
 	(void)Bench_ReadBoardConfiguration(&bench_board_config);
 
+#if defined(CONFIG_SYS_HEAP_RUNTIME_STATS)
+	(void)Bench_RegisterHeapProbe(&bench_kernel_heap_probe);
+#endif
+
 	return status;
 }
 
 Bench_Status_t Bench_VerifyCycleCounter(void)
 {
-	uint32_t counter_before = Bench_ReadCycleCounter();
+	uint32_t counter_before = CortexmDwt_ReadCycleCounter();
 	uint32_t counter_after;
 	/* volatile so the compiler cannot delete the loop that is the point of
 	 * the probe. */
@@ -214,7 +310,7 @@ Bench_Status_t Bench_VerifyCycleCounter(void)
 		/* Intentionally empty: burning cycles is the whole purpose. */
 	}
 
-	counter_after = Bench_ReadCycleCounter();
+	counter_after = CortexmDwt_ReadCycleCounter();
 
 	if (counter_after == counter_before) {
 		printk("# WARNING: DWT CYCCNT not advancing (Zephyr #30322) "
@@ -225,6 +321,321 @@ Bench_Status_t Bench_VerifyCycleCounter(void)
 	return BENCH_STATUS_OK;
 }
 
+uint32_t Bench_GetDefaultIterationCount(void)
+{
+	return (uint32_t)CONFIG_PQC_BENCH_ITERATIONS;
+}
+
+Bench_Status_t Bench_RegisterHeapProbe(const Bench_HeapProbe_t *const probe)
+{
+	if ((probe == NULL) || (probe->begin == NULL) || (probe->end == NULL) ||
+	    (bench_heap_probe_count >= MAXIMUM_HEAP_PROBES)) {
+		return BENCH_STATUS_INVALID_ARGUMENT;
+	}
+	bench_heap_probes[bench_heap_probe_count] = probe;
+	bench_heap_probe_count++;
+	return BENCH_STATUS_OK;
+}
+
+void Bench_SetInterruptPoll(bool (*poll_function)(void))
+{
+	bench_interrupt_poll = poll_function;
+	bench_is_aborted = false;
+}
+
+bool Bench_IsAborted(void)
+{
+	/* Poll here too: a provider may spend a long time in gates and setup
+	 * between two rows, and the host should not have to wait for it. */
+	if (!bench_is_aborted && (bench_interrupt_poll != NULL) &&
+	    bench_interrupt_poll()) {
+		bench_is_aborted = true;
+	}
+	return bench_is_aborted;
+}
+
+void Bench_ClearAbort(void)
+{
+	bench_is_aborted = false;
+}
+
+Bench_Status_t Bench_MeasureOperation(const Bench_Operation_t *const operation,
+				      uint32_t iteration_count,
+				      Bench_Stats_t *const stats)
+{
+	Bench_Status_t status = BENCH_STATUS_OK;
+	BenchStats_Summary_t summary;
+	uint32_t requested_count;
+	uint32_t collected_count = 0U;
+	uint32_t warmup_index;
+	uint64_t first_cycles = 0U;
+	bool is_first_timed = false;
+	uint64_t wrap_count_maximum = 0U;
+	int operation_rc = 0;
+	uintptr_t stack_reference = 0U;
+
+	if ((operation == NULL) || (operation->scheme_name == NULL) ||
+	    (operation->operation_name == NULL) ||
+	    (operation->operation_function == NULL) || (stats == NULL) ||
+	    (iteration_count == 0U)) {
+		return BENCH_STATUS_INVALID_ARGUMENT;
+	}
+
+	/* Checked before any work starts, so an interrupted sequence stops at a
+	 * row boundary with every finished row already printed. */
+	if (Bench_IsAborted()) {
+		return BENCH_STATUS_ABORTED;
+	}
+
+	(void)memset(stats, 0, sizeof(*stats));
+	if (!Bench_CopyName(stats->provider_name, sizeof(stats->provider_name),
+			    bench_provider_name) ||
+	    !Bench_CopyName(stats->scheme_name, sizeof(stats->scheme_name),
+			    operation->scheme_name) ||
+	    !Bench_CopyName(stats->operation_name, sizeof(stats->operation_name),
+			    operation->operation_name)) {
+		printk("# WARNING: label truncated in row %s/%s\n",
+		       stats->scheme_name, stats->operation_name);
+		status = BENCH_STATUS_NAME_TRUNCATED;
+	}
+
+	requested_count = iteration_count;
+	if (requested_count > (uint32_t)CONFIG_PQC_BENCH_MAX_SAMPLES) {
+		printk("# WARNING: %s/%s: %u iterations requested, clamped to "
+		       "CONFIG_PQC_BENCH_MAX_SAMPLES=%u\n",
+		       stats->scheme_name, stats->operation_name, iteration_count,
+		       (unsigned int)CONFIG_PQC_BENCH_MAX_SAMPLES);
+		requested_count = (uint32_t)CONFIG_PQC_BENCH_MAX_SAMPLES;
+	}
+
+	stats->cpu_hz = bench_board_config.cpu_hz;
+	stats->is_icache_enabled_hw = bench_board_config.is_icache_enabled_hw;
+	stats->is_dcache_enabled_hw = bench_board_config.is_dcache_enabled_hw;
+	stats->flash_wait_states = bench_board_config.flash_wait_states;
+	stats->revision_id = bench_board_config.revision_id;
+	stats->iteration_count_requested = iteration_count;
+
+	/* Row marker first, then the attribution snapshots: nothing between
+	 * the stack repaint and the first call runs anything but the harness. */
+	Bench_PulseRowMarker();
+	Bench_BeginHeapProbes();
+	stack_reference = Bench_PaintUnusedStack();
+
+	for (warmup_index = 0U;
+	     warmup_index < (uint32_t)CONFIG_PQC_BENCH_WARMUP_ITERATIONS;
+	     warmup_index++) {
+		uint64_t wraps = 0U;
+		uint64_t cycles = Bench_TimeOneCall(operation, &operation_rc, &wraps);
+
+		if (!is_first_timed) {
+			first_cycles = cycles;
+			is_first_timed = true;
+		}
+		if ((operation_rc == 0) && (operation->cleanup_function != NULL)) {
+			operation_rc = operation->cleanup_function(operation->context);
+		}
+		stats->warmup_count++;
+		if (operation_rc != 0) {
+			break;
+		}
+	}
+
+	while ((operation_rc == 0) && (collected_count < requested_count)) {
+		uint64_t wraps = 0U;
+
+		bench_sample_cycles[collected_count] =
+			Bench_TimeOneCall(operation, &operation_rc, &wraps);
+		if (!is_first_timed) {
+			first_cycles = bench_sample_cycles[collected_count];
+			is_first_timed = true;
+		}
+		if (wraps > wrap_count_maximum) {
+			wrap_count_maximum = wraps;
+		}
+		collected_count++;
+
+		/* Cleanup runs even after the last iteration, so every call
+		 * leaves the same state behind. A failing operation does no
+		 * comparable work; stop rather than average it in. */
+		if ((operation_rc == 0) && (operation->cleanup_function != NULL)) {
+			operation_rc = operation->cleanup_function(operation->context);
+		}
+	}
+
+	stats->stack_used_bytes = BENCH_NOT_MEASURED;
+	if (stack_reference != 0U) {
+		stats->stack_used_bytes = Bench_ReadStackSincePaint(stack_reference);
+	}
+	stats->heap_used_bytes = Bench_EndHeapProbes();
+
+	stats->iteration_count = collected_count;
+	stats->cycles_first = first_cycles;
+	stats->wrap_count_maximum = wrap_count_maximum;
+	stats->last_operation_rc = operation_rc;
+
+	if (collected_count > 0U) {
+		BenchStats_Summarize(bench_sample_cycles, collected_count, &summary);
+		stats->cycles_minimum = summary.cycles_minimum;
+		stats->cycles_mean = summary.cycles_mean;
+		stats->cycles_p50 = summary.cycles_p50;
+		stats->cycles_p95 = summary.cycles_p95;
+		stats->cycles_p99 = summary.cycles_p99;
+		stats->cycles_maximum = summary.cycles_maximum;
+		stats->coefficient_of_variation_ppm =
+			summary.coefficient_of_variation_ppm;
+		stats->are_percentiles_valid = summary.are_percentiles_valid;
+	}
+
+	if (wrap_count_maximum > IMPLAUSIBLE_WRAP_COUNT) {
+		printk("# WARNING: %s/%s: %" PRIu64 " CYCCNT wraps in one call is "
+		       "implausible - uptime-based correction suspect\n",
+		       stats->scheme_name, stats->operation_name, wrap_count_maximum);
+	} else if (wrap_count_maximum > 0U) {
+		printk("# note: %s/%s: CYCCNT wrapped (up to %" PRIu64 " time(s) in "
+		       "one call), corrected from uptime\n",
+		       stats->scheme_name, stats->operation_name, wrap_count_maximum);
+	}
+
+	if (operation_rc != 0) {
+		return BENCH_STATUS_OPERATION_FAILED;
+	}
+	return status;
+}
+
+void Bench_PrintRow(const Bench_Stats_t *const stats)
+{
+	const uint8_t *const record = (const uint8_t *)stats;
+	size_t used_bytes = 0U;
+	size_t column_index;
+	bool is_complete = true;
+
+	if (stats == NULL) {
+		return;
+	}
+
+	bench_row_buffer[0] = '\0';
+	for (column_index = 0U; column_index < ARRAY_SIZE(bench_columns); column_index++) {
+		const Bench_Column_t *const column = &bench_columns[column_index];
+		const char *const separator = (column_index == 0U) ? "" : ",";
+		const uint8_t *const field = &record[column->offset];
+
+		/* Fields are copied out with memcpy rather than read through a
+		 * cast pointer: no alignment assumption, no aliasing question. */
+		switch (column->kind) {
+		case BENCH_COLUMN_TAG:
+			is_complete &= Bench_AppendField(&used_bytes, "%sOP", separator);
+			break;
+		case BENCH_COLUMN_TEXT:
+			is_complete &= Bench_AppendField(&used_bytes, "%s%s", separator,
+							 (const char *)field);
+			break;
+		case BENCH_COLUMN_BOOL: {
+			bool value;
+
+			(void)memcpy(&value, field, sizeof(value));
+			is_complete &= Bench_AppendField(&used_bytes, "%s%u", separator,
+							 value ? 1U : 0U);
+			break;
+		}
+		case BENCH_COLUMN_U8: {
+			uint8_t value;
+
+			(void)memcpy(&value, field, sizeof(value));
+			is_complete &= Bench_AppendField(&used_bytes, "%s%u", separator,
+							 (unsigned int)value);
+			break;
+		}
+		case BENCH_COLUMN_U16: {
+			uint16_t value;
+
+			(void)memcpy(&value, field, sizeof(value));
+			is_complete &= Bench_AppendField(&used_bytes, "%s%u", separator,
+							 (unsigned int)value);
+			break;
+		}
+		case BENCH_COLUMN_U32: {
+			uint32_t value;
+
+			(void)memcpy(&value, field, sizeof(value));
+			is_complete &= Bench_AppendField(&used_bytes, "%s%u", separator,
+							 value);
+			break;
+		}
+		case BENCH_COLUMN_U64: {
+			uint64_t value;
+
+			(void)memcpy(&value, field, sizeof(value));
+			is_complete &= Bench_AppendField(&used_bytes, "%s%" PRIu64,
+							 separator, value);
+			break;
+		}
+		case BENCH_COLUMN_PERCENTILE: {
+			uint64_t value;
+
+			(void)memcpy(&value, field, sizeof(value));
+			if (stats->are_percentiles_valid) {
+				is_complete &= Bench_AppendField(&used_bytes, "%s%" PRIu64,
+								 separator, value);
+			} else {
+				is_complete &= Bench_AppendField(&used_bytes, "%s",
+								 separator);
+			}
+			break;
+		}
+		case BENCH_COLUMN_OPTIONAL_U32: {
+			uint32_t value;
+
+			(void)memcpy(&value, field, sizeof(value));
+			if (value != BENCH_NOT_MEASURED) {
+				is_complete &= Bench_AppendField(&used_bytes, "%s%u",
+								 separator, value);
+			} else {
+				is_complete &= Bench_AppendField(&used_bytes, "%s",
+								 separator);
+			}
+			break;
+		}
+		case BENCH_COLUMN_INT: {
+			int value;
+
+			(void)memcpy(&value, field, sizeof(value));
+			is_complete &= Bench_AppendField(&used_bytes, "%s%d", separator,
+							 value);
+			break;
+		}
+		case BENCH_COLUMN_IMAGE:
+			is_complete &= Bench_AppendField(&used_bytes, "%s%s", separator,
+							 PQC_IMAGE_NAME);
+			break;
+		default:
+			is_complete = false;
+			break;
+		}
+	}
+
+	/* One printk per row: a row can never interleave with another thread's
+	 * output halfway through. */
+	printk("%s\n", bench_row_buffer);
+	if (!is_complete) {
+		printk("# WARNING: row for %s/%s truncated - raise ROW_BUFFER_BYTES\n",
+		       stats->scheme_name, stats->operation_name);
+	}
+}
+
+Bench_Status_t Bench_RunOperationEx(const Bench_Operation_t *const operation,
+				    uint32_t iteration_count,
+				    Bench_Stats_t *const stats)
+{
+	Bench_Status_t status = Bench_MeasureOperation(operation, iteration_count, stats);
+
+	/* Nothing was measured in these two cases, so there is no row to print. */
+	if ((status != BENCH_STATUS_INVALID_ARGUMENT) &&
+	    (status != BENCH_STATUS_ABORTED)) {
+		Bench_PrintRow(stats);
+	}
+	return status;
+}
+
 Bench_Status_t Bench_RunOperation(const char *const scheme_name,
 				  const char *const operation_name,
 				  Bench_OperationFunction_t operation_function,
@@ -232,135 +643,54 @@ Bench_Status_t Bench_RunOperation(const char *const scheme_name,
 				  uint32_t iteration_count,
 				  Bench_Stats_t *const stats)
 {
-	uint32_t requested_count;
-	uint32_t collected_count = 0U;
-	uint64_t cycles_sum = 0U;
-	uint64_t cycles_minimum = UINT64_MAX;
-	uint64_t cycles_maximum = 0U;
-	uint64_t cycles_mean;
-	uint32_t index_p95;
-	uint32_t index_p99;
-	int operation_rc = 0;
+	const Bench_Operation_t operation = {
+		.scheme_name = scheme_name,
+		.operation_name = operation_name,
+		.operation_function = operation_function,
+		.cleanup_function = NULL,
+		.context = context,
+	};
 
-	if ((scheme_name == NULL) || (operation_name == NULL) ||
-	    (operation_function == NULL) || (stats == NULL) ||
-	    (iteration_count == 0U)) {
-		return BENCH_STATUS_INVALID_ARGUMENT;
-	}
-
-	requested_count = (iteration_count > BENCH_MAXIMUM_SAMPLE_COUNT) ?
-			  BENCH_MAXIMUM_SAMPLE_COUNT : iteration_count;
-
-	while (collected_count < requested_count) {
-		uint32_t cycles_start;
-		uint32_t cycles_end;
-		int64_t uptime_start_ms;
-		int64_t uptime_end_ms;
-
-		/* The uptime reads sit OUTSIDE the CYCCNT bracket, so they add
-		 * nothing to the measured window. They exist only to count how
-		 * many times CYCCNT wrapped during the call. */
-		uptime_start_ms = k_uptime_get();
-		Bench_SetTrigger(true);
-		cycles_start = Bench_ReadCycleCounter();
-		operation_rc = operation_function(context);
-		cycles_end = Bench_ReadCycleCounter();
-		Bench_SetTrigger(false);
-		uptime_end_ms = k_uptime_get();
-
-		/* Unsigned 32-bit subtraction is exact modulo 2^32; the helper
-		 * adds back whole wraps that the modulo arithmetic discarded. */
-		bench_sample_cycles[collected_count] = Bench_ReconstructCycleDelta(
-			cycles_end - cycles_start, uptime_end_ms - uptime_start_ms);
-
-		cycles_sum += bench_sample_cycles[collected_count];
-		if (bench_sample_cycles[collected_count] < cycles_minimum) {
-			cycles_minimum = bench_sample_cycles[collected_count];
-		}
-		if (bench_sample_cycles[collected_count] > cycles_maximum) {
-			cycles_maximum = bench_sample_cycles[collected_count];
-		}
-		collected_count++;
-
-		if (operation_rc != 0) {
-			/* A failing operation does no comparable work; stop
-			 * rather than average in meaningless iterations. */
-			break;
-		}
-	}
-
-	/* collected_count >= 1 here: requested_count was validated nonzero and
-	 * the loop always completes at least one pass. */
-	cycles_mean = cycles_sum / collected_count;
-
-	stats->coefficient_of_variation_ppm =
-		Bench_CalculateCvPpm(bench_sample_cycles, collected_count, cycles_mean);
-
-	/* cycles_first must be captured before the sort reorders the buffer. */
-	stats->cycles_first = bench_sample_cycles[0];
-
-	Bench_SortAscending(bench_sample_cycles, collected_count);
-
-	index_p95 = (collected_count * PERCENTILE_95) / PERCENT_SCALE;
-	index_p99 = (collected_count * PERCENTILE_99) / PERCENT_SCALE;
-	if (index_p95 >= collected_count) {
-		index_p95 = collected_count - 1U;
-	}
-	if (index_p99 >= collected_count) {
-		index_p99 = collected_count - 1U;
-	}
-
-	stats->scheme_name = scheme_name;
-	stats->operation_name = operation_name;
-	stats->iteration_count = collected_count;
-	stats->cycles_minimum = cycles_minimum;
-	stats->cycles_mean = cycles_mean;
-	stats->cycles_p50 = bench_sample_cycles[collected_count / 2U];
-	stats->cycles_p95 = bench_sample_cycles[index_p95];
-	stats->cycles_p99 = bench_sample_cycles[index_p99];
-	stats->cycles_maximum = cycles_maximum;
-	stats->stack_used_bytes = Bench_GetStackUsedBytes();
-	stats->last_operation_rc = operation_rc;
-
-	/* Self-describing CSV row. Column order is fixed by the header printed
-	 * in Bench_PrintCsvHeader() and parsed by host/pqbench/metrics.py. */
-	printk("OP,%s,%s,%u,%u,%u,%u,%u,%u,%" PRIu64 ",%" PRIu64 ",%" PRIu64
-	       ",%" PRIu64 ",%" PRIu64 ",%" PRIu64 ",%u,%" PRIu64 ",%u,%d\n",
-	       stats->scheme_name, stats->operation_name,
-	       bench_board_config.cpu_hz,
-	       (unsigned int)bench_board_config.is_icache_enabled_hw,
-	       (unsigned int)bench_board_config.is_dcache_enabled_hw,
-	       (unsigned int)bench_board_config.flash_wait_states,
-	       (unsigned int)bench_board_config.revision_id,
-	       stats->iteration_count,
-	       stats->cycles_minimum, stats->cycles_mean, stats->cycles_p50,
-	       stats->cycles_p95, stats->cycles_p99, stats->cycles_maximum,
-	       stats->coefficient_of_variation_ppm, stats->cycles_first,
-	       stats->stack_used_bytes, stats->last_operation_rc);
-
-	return (operation_rc == 0) ? BENCH_STATUS_OK : BENCH_STATUS_OPERATION_FAILED;
+	return Bench_RunOperationEx(&operation, iteration_count, stats);
 }
 
 void Bench_PrintCsvHeader(void)
 {
-	printk("kind,scheme,op,cpu_hz,icache,dcache,flash_ws,rev,iters,"
-	       "min,mean,p50,p95,p99,max,cv_ppm,first,stack,rc\n");
+	size_t used_bytes = 0U;
+	size_t column_index;
+	bool is_complete = true;
+
+	bench_row_buffer[0] = '\0';
+	for (column_index = 0U; column_index < ARRAY_SIZE(bench_columns); column_index++) {
+		is_complete &= Bench_AppendField(&used_bytes, "%s%s",
+						 (column_index == 0U) ? "" : ",",
+						 bench_columns[column_index].name);
+	}
+	printk("%s\n", bench_row_buffer);
+	if (!is_complete) {
+		printk("# WARNING: CSV header truncated\n");
+	}
+}
+
+bool Bench_MatchesFilter(const char *const filter, const char *const name)
+{
+	if ((filter == NULL) || (filter[0] == '\0') ||
+	    (strcmp(filter, BENCH_FILTER_ANY) == 0)) {
+		return true;
+	}
+	if (name == NULL) {
+		return false;
+	}
+	return strcmp(filter, name) == 0;
 }
 
 /************************ Private Functions ***********************************/
 
-static inline uint32_t Bench_ReadCycleCounter(void)
-{
-	return REGISTER_READ(DWT_CYCCNT_ADDRESS);
-}
-
 /* Called inside the measured window, so it does exactly one thing.
  *
- * MISRA deviation (likely Rule 17.7, unused return value): gpio_pin_set_dt()'s
- * status is deliberately discarded here. Checking it would add a branch to
- * every measured iteration, and the pin was already validated once in
- * Bench_Initialize() - a failure now would be a driver fault that the trigger
- * capture itself would reveal. */
+ * MISRA deviation (Rule 17.7, unused return value): gpio_pin_set_dt()'s status
+ * is deliberately discarded. Checking it would add a branch to every measured
+ * iteration, and the pin was validated once in Bench_Initialize(). */
 static void Bench_SetTrigger(bool is_active)
 {
 #if BENCH_HAS_TRIGGER
@@ -372,136 +702,286 @@ static void Bench_SetTrigger(bool is_active)
 #endif
 }
 
-/* Insertion sort: value_count is bounded by BENCH_MAXIMUM_SAMPLE_COUNT (1024),
- * where an O(n^2) sort costs well under a millisecond and needs no scratch
- * buffer or recursion. Runs outside the measured window. */
-static void Bench_SortAscending(uint64_t *const values, uint32_t value_count)
+/* Two 2 ms pulses before each row, outside any measured window, so an energy
+ * capture can be sliced into rows by edge pattern alone. */
+static void Bench_PulseRowMarker(void)
 {
-	uint32_t sorted_count;
+#if BENCH_HAS_TRIGGER
+	uint32_t pulse_index;
 
-	for (sorted_count = 1U; sorted_count < value_count; sorted_count++) {
-		uint64_t key = values[sorted_count];
-		uint32_t insert_index = sorted_count;
-
-		/* Counts down to 0 without ever forming index -1, so no signed
-		 * index and no wraparound on the unsigned loop variable. */
-		while ((insert_index > 0U) && (values[insert_index - 1U] > key)) {
-			values[insert_index] = values[insert_index - 1U];
-			insert_index--;
-		}
-		values[insert_index] = key;
+	if (!bench_is_trigger_ready) {
+		return;
 	}
+	for (pulse_index = 0U; pulse_index < ROW_MARKER_PULSE_COUNT; pulse_index++) {
+		Bench_SetTrigger(true);
+		k_busy_wait(ROW_MARKER_PULSE_US);
+		Bench_SetTrigger(false);
+		k_busy_wait(ROW_MARKER_PULSE_US);
+	}
+#endif
 }
 
-/* Integer square root (restoring, base-4). Avoids linking the soft-float or
- * libm code that a sqrt() would pull in just to report one statistic. */
-static uint64_t Bench_IntegerSquareRoot(uint64_t value)
+static bool Bench_CopyName(char *const destination, size_t destination_bytes,
+			   const char *const source)
 {
-	uint64_t remainder = value;
-	uint64_t result = 0U;
-	uint64_t bit = 1ULL << 62;
+	int written = snprintk(destination, destination_bytes, "%s",
+			       (source != NULL) ? source : "");
 
-	while (bit > remainder) {
-		bit >>= 2;
-	}
-	while (bit != 0U) {
-		if (remainder >= (result + bit)) {
-			remainder -= result + bit;
-			result = (result >> 1) + bit;
-		} else {
-			result >>= 1;
-		}
-		bit >>= 2;
-	}
-
-	return result;
+	return (written >= 0) && ((size_t)written < destination_bytes);
 }
 
-/* Population standard deviation over the mean, in parts per million.
+/* One timed call. The uptime reads sit OUTSIDE the CYCCNT bracket and exist
+ * only to count counter wraps; the trigger and the optional interrupt lock are
+ * outside it too. */
+static uint64_t Bench_TimeOneCall(const Bench_Operation_t *const operation,
+				  int *const operation_rc,
+				  uint64_t *const wrap_count)
+{
+	int64_t uptime_start_ms;
+	int64_t uptime_end_ms;
+	uint32_t cycles_start;
+	uint32_t cycles_end;
+#if defined(CONFIG_PQC_BENCH_LOCK_IRQS)
+	unsigned int irq_key;
+#endif
+
+	uptime_start_ms = k_uptime_get();
+	Bench_SetTrigger(true);
+#if defined(CONFIG_PQC_BENCH_LOCK_IRQS)
+	irq_key = irq_lock();
+#endif
+	cycles_start = CortexmDwt_ReadCycleCounter();
+	*operation_rc = operation->operation_function(operation->context);
+	cycles_end = CortexmDwt_ReadCycleCounter();
+#if defined(CONFIG_PQC_BENCH_LOCK_IRQS)
+	irq_unlock(irq_key);
+#endif
+	Bench_SetTrigger(false);
+	uptime_end_ms = k_uptime_get();
+
+	/* Unsigned 32-bit subtraction is exact modulo 2^32; the reconstruction
+	 * adds back the whole wraps the modulo discarded. */
+	return BenchStats_ReconstructCycleDelta(cycles_end - cycles_start,
+						uptime_end_ms - uptime_start_ms,
+						bench_board_config.cpu_hz, wrap_count);
+}
+
+#if BENCH_CAN_MEASURE_STACK
+/* Repaint the unused part of the current thread's stack with the
+ * CONFIG_INIT_STACKS fill byte, so the next high-water scan sees only what the
+ * coming row uses. The stack's own high-water mark only ever grows, so without
+ * this every row would inherit the deepest operation measured before it.
  *
- * Computed in the unsigned domain on purpose: the signed formulation
- * (int64_t)sample - (int64_t)mean can produce a product that overflows a signed
- * 64-bit type, which is undefined behaviour, whereas an absolute deviation and
- * a saturating accumulator are fully defined. */
-static uint32_t Bench_CalculateCvPpm(const uint64_t *const samples,
-				     uint32_t sample_count,
-				     uint64_t mean_cycles)
-{
-	uint64_t squared_deviation_sum = 0U;
-	uint32_t index;
-
-	if ((sample_count == 0U) || (mean_cycles == 0U)) {
-		return 0U;
-	}
-
-	for (index = 0U; index < sample_count; index++) {
-		uint64_t deviation = (samples[index] > mean_cycles) ?
-				     (samples[index] - mean_cycles) :
-				     (mean_cycles - samples[index]);
-		uint64_t squared_deviation;
-
-		if (deviation > MAXIMUM_SQUARABLE_DEVIATION) {
-			return BENCH_CV_PPM_INVALID;
-		}
-		squared_deviation = deviation * deviation;
-		if (squared_deviation_sum > (UINT64_MAX - squared_deviation)) {
-			return BENCH_CV_PPM_INVALID;
-		}
-		squared_deviation_sum += squared_deviation;
-	}
-
-	/* sqrt(variance) <= 2^32-1, so the scaling below cannot overflow. */
-	return (uint32_t)((Bench_IntegerSquareRoot(squared_deviation_sum / sample_count) *
-			   PARTS_PER_MILLION) / mean_cycles);
-}
-
-/* Main-thread stack high-water mark. Requires CONFIG_INIT_STACKS and
- * CONFIG_THREAD_STACK_INFO; returns 0 when either is absent, which the host
- * renders as "not measured" rather than "no stack used". */
-static uint32_t Bench_GetStackUsedBytes(void)
-{
-	size_t unused_bytes = 0U;
-	size_t used_bytes;
-
-	if (k_thread_stack_space_get(k_current_get(), &unused_bytes) != 0) {
-		return 0U;
-	}
-	if (unused_bytes >= (size_t)CONFIG_MAIN_STACK_SIZE) {
-		return 0U;
-	}
-
-	used_bytes = (size_t)CONFIG_MAIN_STACK_SIZE - unused_bytes;
-
-	/* Provably in range: CONFIG_MAIN_STACK_SIZE is a small compile-time
-	 * constant, far below UINT32_MAX. */
-	return (uint32_t)used_bytes;
-}
-
-/* Recover the true cycle count from a 32-bit delta that may have wrapped.
+ * Safety: painting stops CONFIG_PQC_BENCH_STACK_PAINT_MARGIN bytes below this
+ * frame. An exception taken during the memset stacks its frame (up to 104 B with
+ * the FPU extended frame) just below the current stack pointer, and a context
+ * switch pushes the callee-saved and FPU registers there too - all well inside
+ * the margin. stack_info.start is already past the MPU guard region
+ * (arch/arm/core/cortex_m/thread.c), so the guard is never written.
  *
- * The wall-clock elapsed time gives an independent, coarse estimate of the same
- * interval. One wrap span is about 8.95 s at 480 MHz, while k_uptime_get() is
- * accurate to a millisecond or two, so rounding the estimate to the nearest
- * whole number of wraps is unambiguous by four orders of magnitude. */
-static uint64_t Bench_ReconstructCycleDelta(uint32_t raw_delta_cycles,
-					    int64_t elapsed_ms)
+ * __noinline keeps this frame below the caller's, so the returned reference is
+ * a stable point just under Bench_MeasureOperation(). Returns 0 if the stack is
+ * too shallow to paint. */
+static __noinline uintptr_t Bench_PaintUnusedStack(void)
 {
-	uint64_t estimated_cycles;
-	uint64_t wrap_count;
+	uint8_t frame_marker = 0U;
+	const struct k_thread *const thread = k_current_get();
+	const uintptr_t stack_start = thread->stack_info.start;
+	const uintptr_t frame_address = (uintptr_t)&frame_marker;
+	const uintptr_t margin = (uintptr_t)CONFIG_PQC_BENCH_STACK_PAINT_MARGIN;
 
-	if ((elapsed_ms <= 0) ||
-	    (bench_board_config.cpu_hz < MILLISECONDS_PER_SECOND)) {
-		return (uint64_t)raw_delta_cycles;
+	if ((frame_address <= stack_start) ||
+	    ((frame_address - stack_start) <= margin)) {
+		return 0U;
 	}
 
-	estimated_cycles = (uint64_t)elapsed_ms *
-			   ((uint64_t)bench_board_config.cpu_hz / MILLISECONDS_PER_SECOND);
-	if (estimated_cycles <= (uint64_t)raw_delta_cycles) {
-		return (uint64_t)raw_delta_cycles;
-	}
-
-	wrap_count = ((estimated_cycles - (uint64_t)raw_delta_cycles) +
-		      (CYCLE_COUNTER_WRAP_SPAN / 2ULL)) / CYCLE_COUNTER_WRAP_SPAN;
-
-	return (wrap_count * CYCLE_COUNTER_WRAP_SPAN) + (uint64_t)raw_delta_cycles;
+	/* MISRA deviation (Rule 11.6): an address held as an integer is turned
+	 * back into a pointer to the thread's own unused stack region. */
+	(void)memset((void *)stack_start, (int)STACK_FILL_BYTE,
+		     (frame_address - margin) - stack_start);
+	return frame_address;
 }
+
+/* Bytes used below `reference_address` since the last repaint. The scan stops
+ * at the paint boundary, so an operation using less than the margin reports
+ * exactly the margin - documented as "at most" in the banner. */
+static uint32_t Bench_ReadStackSincePaint(uintptr_t reference_address)
+{
+	const uintptr_t stack_start = k_current_get()->stack_info.start;
+	uintptr_t cursor = stack_start;
+
+	while ((cursor < reference_address) &&
+	       (*(const uint8_t *)cursor == STACK_FILL_BYTE)) {
+		cursor++;
+	}
+	if (cursor >= reference_address) {
+		return 0U;
+	}
+
+	/* Bounded by the thread's stack size, far below UINT32_MAX. */
+	return (uint32_t)(reference_address - cursor);
+}
+#else
+static uintptr_t Bench_PaintUnusedStack(void)
+{
+	return 0U;
+}
+
+static uint32_t Bench_ReadStackSincePaint(uintptr_t reference_address)
+{
+	ARG_UNUSED(reference_address);
+	return BENCH_NOT_MEASURED;
+}
+#endif /* BENCH_CAN_MEASURE_STACK */
+
+static void Bench_BeginHeapProbes(void)
+{
+	size_t probe_index;
+
+	for (probe_index = 0U; probe_index < bench_heap_probe_count; probe_index++) {
+		bench_heap_probes[probe_index]->begin();
+	}
+}
+
+static uint32_t Bench_EndHeapProbes(void)
+{
+	size_t probe_index;
+	size_t peak_sum = 0U;
+	bool is_any_measured = false;
+
+	for (probe_index = 0U; probe_index < bench_heap_probe_count; probe_index++) {
+		size_t peak_bytes = 0U;
+
+		if (bench_heap_probes[probe_index]->end(&peak_bytes)) {
+			peak_sum += peak_bytes;
+			is_any_measured = true;
+		}
+	}
+	if (!is_any_measured) {
+		return BENCH_NOT_MEASURED;
+	}
+	return (peak_sum >= (size_t)BENCH_NOT_MEASURED) ?
+	       (BENCH_NOT_MEASURED - 1U) : (uint32_t)peak_sum;
+}
+
+static bool Bench_AppendField(size_t *const used_bytes, const char *const format, ...)
+{
+	va_list arguments;
+	int written;
+
+	if (*used_bytes >= (sizeof(bench_row_buffer) - 1U)) {
+		return false;
+	}
+
+	va_start(arguments, format);
+	written = vsnprintk(&bench_row_buffer[*used_bytes],
+			    sizeof(bench_row_buffer) - *used_bytes, format, arguments);
+	va_end(arguments);
+
+	if (written < 0) {
+		return false;
+	}
+	if ((size_t)written >= (sizeof(bench_row_buffer) - *used_bytes)) {
+		*used_bytes = sizeof(bench_row_buffer) - 1U;
+		return false;
+	}
+	*used_bytes += (size_t)written;
+	return true;
+}
+
+/* The measurement protocol this image runs. A captured log states it, so two
+ * datasets can be checked for comparability from their logs alone. */
+static void Bench_PrintProtocolConfiguration(void)
+{
+	printk("# build: image=%s git=%s dirty=%d cc=%s\n", PQC_IMAGE_NAME,
+	       PQC_BUILD_GIT, PQC_BUILD_DIRTY, PQC_BUILD_CC);
+	printk("# protocol: iters=%u max_samples=%u warmup=%u irq_lock=%u "
+	       "main_stack=%u sys_heap=%u mbedtls_heap=%u\n",
+	       (unsigned int)CONFIG_PQC_BENCH_ITERATIONS,
+	       (unsigned int)CONFIG_PQC_BENCH_MAX_SAMPLES,
+	       (unsigned int)CONFIG_PQC_BENCH_WARMUP_ITERATIONS,
+	       IS_ENABLED(CONFIG_PQC_BENCH_LOCK_IRQS) ? 1U : 0U,
+	       (unsigned int)CONFIG_MAIN_STACK_SIZE,
+	       (unsigned int)CONFIG_HEAP_MEM_POOL_SIZE,
+#if defined(CONFIG_MBEDTLS_HEAP_SIZE)
+	       (unsigned int)CONFIG_MBEDTLS_HEAP_SIZE
+#else
+	       0U
+#endif
+	       );
+#if BENCH_CAN_MEASURE_STACK
+	printk("# note: stack = bytes used below the harness frame during that row; "
+	       "a value of %u means at most %u\n",
+	       (unsigned int)CONFIG_PQC_BENCH_STACK_PAINT_MARGIN,
+	       (unsigned int)CONFIG_PQC_BENCH_STACK_PAINT_MARGIN);
+#endif
+#if defined(PQC_RELOCATION)
+	printk("# relocation: %s\n", PQC_RELOCATION);
+#endif
+	if (IS_ENABLED(CONFIG_PQC_BENCH_LOCK_IRQS)) {
+		printk("# WARNING: interrupts are locked around measured calls - "
+		       "RTOS-overhead experiment only, not comparable\n");
+	}
+}
+
+static void Bench_PrintEntropyConfiguration(void)
+{
+	const char *pqm4_rng = "none";
+
+	if (IS_ENABLED(CONFIG_PQM4_GLUE_RNG_NIST_SCRIPTED)) {
+		pqm4_rng = "nist-scripted";
+	} else if (IS_ENABLED(CONFIG_PQM4_GLUE_RNG_SURF)) {
+		pqm4_rng = "surf-prng";
+	} else if (PQC_FEATURE_PQM4) {
+		pqm4_rng = "zephyr-csprng";
+	}
+
+#if DT_HAS_CHOSEN(zephyr_entropy)
+	printk("# rng: pqm4_randombytes=%s entropy=%s(%s) csprng=%s\n", pqm4_rng,
+	       DT_NODE_FULL_NAME(DT_CHOSEN(zephyr_entropy)),
+	       device_is_ready(DEVICE_DT_GET(DT_CHOSEN(zephyr_entropy))) ?
+	       "ready" : "NOT READY",
+	       IS_ENABLED(CONFIG_CSPRNG_ENABLED) ? "enabled" : "absent");
+	if (!device_is_ready(DEVICE_DT_GET(DT_CHOSEN(zephyr_entropy)))) {
+		printk("# WARNING: entropy device not ready - RNG-dependent rows "
+		       "are invalid\n");
+	}
+#else
+	printk("# rng: pqm4_randombytes=%s entropy=none\n", pqm4_rng);
+#endif
+}
+
+#if defined(CONFIG_SYS_HEAP_RUNTIME_STATS)
+/* Kernel heaps (k_malloc and every K_HEAP_DEFINE): current usage is recorded
+ * and each heap's peak reset to it, so the row reports only its own growth. */
+static void Bench_KernelHeapBegin(void)
+{
+	size_t allocated_bytes = 0U;
+
+	STRUCT_SECTION_FOREACH(k_heap, heap) {
+		struct sys_memory_stats heap_stats;
+
+		if (sys_heap_runtime_stats_get(&heap->heap, &heap_stats) == 0) {
+			allocated_bytes += heap_stats.allocated_bytes;
+		}
+		(void)sys_heap_runtime_stats_reset_max(&heap->heap);
+	}
+	bench_kernel_heap_allocated_at_begin = allocated_bytes;
+}
+
+static bool Bench_KernelHeapEnd(size_t *const peak_bytes)
+{
+	size_t peak_sum = 0U;
+
+	STRUCT_SECTION_FOREACH(k_heap, heap) {
+		struct sys_memory_stats heap_stats;
+
+		if (sys_heap_runtime_stats_get(&heap->heap, &heap_stats) == 0) {
+			peak_sum += heap_stats.max_allocated_bytes;
+		}
+	}
+	*peak_bytes = (peak_sum > bench_kernel_heap_allocated_at_begin) ?
+		      (peak_sum - bench_kernel_heap_allocated_at_begin) : 0U;
+	return true;
+}
+#endif /* CONFIG_SYS_HEAP_RUNTIME_STATS */

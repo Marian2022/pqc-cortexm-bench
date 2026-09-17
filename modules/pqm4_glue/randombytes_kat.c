@@ -1,6 +1,6 @@
 /* SPDX-License-Identifier: Apache-2.0
  *
- * DETERMINISTIC randombytes() for KAT builds only (CONFIG_PQM4_GLUE_KAT=y).
+ * DETERMINISTIC randombytes() for the KAT image only (CONFIG_PQM4_GLUE_RNG_SURF).
  *
  * This is a verbatim reproduction of the deterministic PRNG used by pqm4/mupq's
  * test-vector harness (mupq/crypto_kem/testvectors.c and crypto_sign/testvectors.c):
@@ -9,13 +9,20 @@
  * produce the EXACT same key/ciphertext/signature stream as the host
  * `testvectors-host` binary, so the two digests can be compared directly (O1).
  *
- * The build system compiles EITHER this file OR randombytes.c (the real CSPRNG),
- * never both - see modules/pqm4_glue/CMakeLists.txt. NEVER ship a KAT image as a
- * product: the output of this RNG is public and fully predictable.
+ * The build system compiles exactly one randombytes() provider - see
+ * modules/pqm4_glue/CMakeLists.txt. NEVER ship a KAT image as a product: the
+ * output of this RNG is public and fully predictable.
+ *
+ * pqm4's testvectors binary starts every scheme from the initial seed state, so
+ * kat/surfkat.c calls RandomBytesKat_Reset() before each registry scheme; that
+ * is what lets one image reproduce six separate host runs.
  */
 
 #include <stddef.h>
 #include <stdint.h>
+#include <string.h>
+
+#include "surfkat.h"
 
 typedef uint32_t uint32;
 
@@ -53,6 +60,14 @@ static void surf(void)
 			out[i] ^= t[i + 4];
 		}
 	}
+}
+
+void RandomBytesKat_Reset(void)
+{
+	/* The seed is constant; only the counter and output buffer advance. */
+	(void)memset(in, 0, sizeof(in));
+	(void)memset(out, 0, sizeof(out));
+	outleft = 0;
 }
 
 int randombytes(uint8_t *x, size_t xlen)

@@ -1,40 +1,26 @@
 /*******************************************************************************
  * File name:   led_play.c
  *
- * Description: LedPlay - board bring-up mode (-DSCHEME=ledtest): a continuous
- *              light play across the three NUCLEO-H753ZI user LEDs. Use it as
- *              the first smoke test of a fresh board - if the LEDs dance, the
- *              image flashed, the clock tree is up and Zephyr is scheduling,
- *              so bench output from the same board can be trusted.
+ * Description: LedPlay - board bring-up smoke test (IMAGE=ledtest). If the
+ *              LEDs dance, the image flashed and Zephyr is scheduling.
  *
- *              Board LED topology, from the upstream devicetree: LD1 green and
- *              LD2 yellow are plain GPIO LEDs (aliases led0 / led1); LD3 red
- *              is a PWM LED (alias pwm-led0), so it is driven through the PWM
- *              API rather than GPIO. LedPlay_SetLamp() hides that difference
- *              from the animation.
- *
- *              The file is always compiled, but the body is active only for
- *              SCHEME=ledtest (SCHEME_KIND_LEDS, set by the pqm4_glue CMake).
- *
- * License:     Apache-2.0
+ *              LD1 green and LD2 yellow are GPIO LEDs (led0 / led1); LD3 red is
+ *              a PWM LED (pwm-led0). LedPlay_SetLamp() hides that difference.
  *
  * SPDX-License-Identifier: Apache-2.0
  ******************************************************************************/
 
 /************************ Includes ********************************************/
 
-#include <zephyr/kernel.h>
-#include <zephyr/sys/printk.h>
-
-#if defined(SCHEME_KIND_LEDS)
+#include "led_play.h"
 
 #include <stdbool.h>
 #include <stdint.h>
 
 #include <zephyr/drivers/gpio.h>
 #include <zephyr/drivers/pwm.h>
-
-#include "led_play.h"
+#include <zephyr/kernel.h>
+#include <zephyr/sys/printk.h>
 
 /************************ Defines *********************************************/
 
@@ -203,4 +189,3 @@ static void LedPlay_SetAllLamps(bool is_on)
 	}
 }
 
-#endif /* SCHEME_KIND_LEDS */

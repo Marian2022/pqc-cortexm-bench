@@ -73,9 +73,11 @@ time and should be done early - Ethernet bring-up is the least predictable part 
 
 ## WP1 - Firmware
 
-One firmware image per scheme, selected with `-DSCHEME=` (pqm4 schemes share symbol names, so
-they cannot be linked together). Code lives in `src/` and `modules/pqm4_glue/`; `zephyr/` and
-`pqm4/` stay untouched.
+One firmware image carries every scheme, selected with `-DIMAGE=` (see `images.json`); the scheme
+and operation to measure are chosen at run time over the serial port. pqm4 schemes share symbol
+names, so they are namespaced at compile time by the generated rename headers in
+`modules/pqc_core/gen/`. Code lives in `src/`, `modules/pqm4_glue/` and the vendored
+`modules/pqc_core/`; `zephyr/`, `wolfssl/` and `pqm4/` stay untouched.
 
 ### WP1.1 Platform (done)
 
@@ -83,7 +85,7 @@ they cannot be linked together). Code lives in `src/` and `modules/pqm4_glue/`; 
 - `[x]` T1.1.2 Board config, device tree overlay, bench-trigger GPIO alias
 - `[x]` T1.1.3 LED bring-up scheme (`ledtest`) to prove the toolchain
 - `[x]` T1.1.4 pqm4 wired in as a Zephyr module with the glue contract
-      (randombytes, HAL, fips202, one scheme per image)
+      (randombytes, HAL, fips202), vendored into `modules/pqc_core/` with symlinks resolved
 - `[x]` T1.1.5 Build fixes: `CONFIG_FPU=y` for the m4f assembly, `-std=gnu17` for the GNU
       `asm` keyword
 

@@ -1,8 +1,20 @@
 # Benchmark results: PQC vs classical on Cortex-M7
 
-Living results log for the thesis benchmark workbench. One firmware image per scheme
-(pqm4 convention), each flashed and run on the same board; CSV is streamed over the
-ST-Link VCP UART by the on-device bench harness.
+> **Historical snapshot, kept for the record.** These figures were taken in the
+> **per-scheme-image era**, when `-DSCHEME=<scheme>` built one algorithm per firmware
+> image and the CSV had the short `scheme,op,iters,cyc_median,...` shape reproduced
+> below. Both are gone: every image now carries all schemes and selects at run time
+> (`-DIMAGE=`), and the harness emits a far wider self-describing row. The numbers
+> themselves stand - same board, same clock, same pqm4 `m4fspeed` code - but they were
+> produced by an older harness, so treat them as a first reading rather than as the
+> thesis dataset.
+>
+> Authoritative results now live in the run directories that the host app writes:
+> `results/<stamp>[-label]/` with `primitives.csv`, `footprint.csv`, `provenance.json`
+> and the full serial transcript. See [`host-app.md`](host-app.md).
+
+Results log for the thesis benchmark workbench; CSV is streamed over the ST-Link VCP
+UART by the on-device bench harness.
 
 ## Test setup
 
@@ -82,16 +94,27 @@ These are fixed by the algorithms, included only to frame the compute-vs-bandwid
   - signatures: ML-DSA vs RSA / ECDSA.
   This page compares per-operation public-key cost across both; treat cross-primitive ratios as
   illustrative, not as a like-for-like verdict.
-- RAM metric missing: `stack_bytes` reads 0 for every op -> the stack high-water measurement is
-  not yet wired (O2 RAM numbers still TODO).
+- RAM metric missing **in this snapshot**: `stack_bytes` reads 0 for every op. The stack
+  high-water measurement has since been wired (stack painting with
+  `CONFIG_PQC_BENCH_STACK_PAINT_MARGIN`), so current runs do report it - these rows predate it.
 - RSA keygen measured with 1 iteration only (too slow to repeat); its min/max/median are identical.
 - Single cache configuration (caches ON). Deterministic (caches OFF) run pending.
 - Energy per op (PPK2) not captured yet.
 
+## What has changed since
+
+- **The ML-KEM-512/1024 and ML-DSA blocker is gone.** It was pqm4's git symlinks not surviving a
+  native-Windows checkout. Rather than requiring WSL2 or `core.symlinks=true`, the sources are now
+  vendored into `modules/pqc_core/` with every symlink resolved into a byte-identical real file,
+  so all six schemes build anywhere. Re-measuring the full matrix needs no workaround.
+- **Per-scheme images are gone**; one image carries every scheme and the host picks cells at run
+  time, so the full matrix is one flash rather than eight.
+- **Two more providers** are measured through the same harness: wolfCrypt, and Mbed TLS PSA for
+  the RSA-2048 / ECDSA P-256 baselines.
+
 ## Next steps
 
-- Add ML-DSA-{44,65,87} and ECDSA P-256 so the SIGNATURE comparison is like-for-like.
-- Add the remaining ML-KEM levels (512/1024) - blocked on native Windows by pqm4 symlinks;
-  build under WSL2 or after enabling core.symlinks.
-- Wire the stack high-water measurement (O2 RAM).
-- Repeat with caches OFF (deterministic) and capture per-op energy (O2 energy).
+- Re-measure the whole matrix on the current harness, so one dataset carries all schemes, both
+  cache configurations and the RAM column - and supersedes this page.
+- Add ML-DSA-{44,65,87} and ECDSA P-256 rows so the SIGNATURE comparison is like-for-like.
+- Repeat with caches OFF (deterministic) and capture per-op energy (O2 energy, WP2/PPK2).

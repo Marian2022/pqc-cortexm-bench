@@ -94,7 +94,7 @@ The peer address is compiled in, not configured at run time:
 
 ```powershell
 west build -b nucleo_h753zi . -d build\net -p always -- `
-    -DSCHEME=net-test "-DPEER_IP=192.168.1.100"
+    -DIMAGE=net-test "-DPEER_IP=192.168.1.100"
 ```
 
 QUOTE the PEER_IP argument. PowerShell parses an unquoted

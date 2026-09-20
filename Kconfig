@@ -1,0 +1,76 @@
+# Application Kconfig for pqc-cortexm-bench.
+#
+# Measurement-protocol knobs. Every one of them is printed in the boot banner
+# ("# build: ..."), so a captured log always states the protocol it was taken
+# under.
+
+mainmenu "pqc-cortexm-bench"
+
+source "Kconfig.zephyr"
+
+menu "Benchmark harness"
+
+config PQC_BENCH_ITERATIONS
+	int "Default measured iterations per operation"
+	default 100
+	range 1 8192
+	help
+	  Used by the autorun sequence and by RUN commands that give no count.
+	  100 keeps a full unified run inside a practical session; use >= 1000
+	  for publication-grade statistics (and raise PQC_BENCH_MAX_SAMPLES).
+
+config PQC_BENCH_MAX_SAMPLES
+	int "Sample buffer size (upper bound on iterations per row)"
+	default 1024
+	range 16 8192
+	help
+	  Every sample is kept (8 B each, static) because percentiles need all of
+	  them. A request above this is clamped and the row says so with a
+	  '# WARNING' line.
+
+config PQC_BENCH_WARMUP_ITERATIONS
+	int "Unmeasured warm-up iterations before each row"
+	default 0
+	range 0 1000
+	help
+	  Run the operation this many times before sampling. The very first call
+	  is still timed and reported in the 'first' column (cold cache), so
+	  warm-up never hides the cold-start cost.
+
+config PQC_BENCH_LOCK_IRQS
+	bool "Lock interrupts around each measured call (RTOS-overhead experiment)"
+	default n
+	help
+	  Measures the operation with interrupts locked, to quantify how much of
+	  the spread is RTOS/interrupt noise (WBS T6.3). DANGEROUS: an operation
+	  that waits for entropy on an interrupt will deadlock. Off for every
+	  normal run; the banner warns when it is on.
+
+config PQC_BENCH_STACK_PAINT_MARGIN
+	int "Stack bytes left unpainted below the harness frame"
+	default 512
+	range 256 4096
+	help
+	  Before each row the harness repaints the unused part of the thread
+	  stack so the high-water mark belongs to that row alone. The margin
+	  keeps the repaint clear of an exception frame (including the FPU
+	  extended frame) and a context-switch push landing below the current
+	  stack pointer. A reported stack figure equal to this value means "at
+	  most this much".
+
+config PQC_COMMAND_WAIT_MS
+	int "Boot window for entering command mode (ms)"
+	default 8000
+	range 0 60000
+	help
+	  After the banner the firmware waits this long for "CMD" on the console
+	  UART. Nothing arrives -> the full autorun sequence, exactly as before;
+	  afterwards the board idles and still accepts CMD at any time.
+
+	  8 s covers a slow `west flash`: OpenOCD resets the board and then spends
+	  seconds verifying and shutting down before the host can speak. Missing
+	  the window is no longer fatal either - the harness polls the console
+	  between rows, so a host can interrupt a running autorun.
+	  0 disables command mode.
+
+endmenu

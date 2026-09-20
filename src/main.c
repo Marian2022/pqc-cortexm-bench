@@ -1,152 +1,190 @@
-/* SPDX-License-Identifier: Apache-2.0
+/*******************************************************************************
+ * File name:   main.c
  *
- * Bench runner. One firmware image = one scheme (selected via -DSCHEME at build
- * time; see modules/pqm4_glue/CMakeLists.txt). Dispatches to the PQC glue API for
- * ML-KEM/ML-DSA, or to the Mbed TLS baseline for RSA-2048 / ECDSA P-256.
- */
+ * Description: App - the bench runner entry point.
+ *
+ *              One code path for every image. images.json decides which
+ *              providers an image carries (-DIMAGE=<name>); every scheme inside
+ *              a provider is chosen at run time, by the autorun sequence or by
+ *              the host over the UART command loop (src/command.h). There is
+ *              no per-scheme build.
+ *
+ *              The KAT image is the exception in behaviour, not in structure:
+ *              its randombytes() is scripted, so it runs known-answer tests and
+ *              never benchmarks.
+ *
+ * SPDX-License-Identifier: Apache-2.0
+ ******************************************************************************/
+
+/************************ Includes ********************************************/
+
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
 
 #include <zephyr/kernel.h>
 #include <zephyr/sys/printk.h>
 
 #include "bench.h"
-#include "pqc_api.h"   /* provided by the pqm4_glue module include path */
+#include "bench_provider.h"
+#include "command.h"
+#include "image_features.h"
+#include "rng_bench.h"
 
-/* Iterations per op - bump to >=1000 for publication-grade stats (see plan). */
-#define BENCH_ITERS 100
-
-/* ---- PQC (pqm4) benches ---------------------------------------------------- */
-
-static uint8_t pk[PQC_MAX_PUBLICKEYBYTES];
-static uint8_t sk[PQC_MAX_SECRETKEYBYTES];
-static uint8_t ct[PQC_MAX_CIPHERTEXTBYTES];
-static uint8_t ss[PQC_MAX_SHAREDSECRETBYTES];
-static uint8_t sig[PQC_MAX_SIGNATUREBYTES];
-static const uint8_t msg[32] = "compare_pqc_algo benchmark msg.";
-
-static int op_kem_keypair(void *c) { ARG_UNUSED(c); return pqc_kem_keypair(pk, sk); }
-static int op_kem_enc(void *c)     { ARG_UNUSED(c); return pqc_kem_enc(ct, ss, pk); }
-static int op_kem_dec(void *c)     { ARG_UNUSED(c); return pqc_kem_dec(ss, ct, sk); }
-
-static int op_sign_keypair(void *c) { ARG_UNUSED(c); return pqc_sign_keypair(pk, sk); }
-static int op_sign_sign(void *c)
-{
-	size_t siglen;
-	ARG_UNUSED(c);
-	return pqc_sign_sign(sig, &siglen, msg, sizeof(msg), sk);
-}
-static int op_sign_verify(void *c)
-{
-	ARG_UNUSED(c);
-	return pqc_sign_verify(sig, pqc_signature_bytes, msg, sizeof(msg), pk);
-}
-
-static void run_kem(void)
-{
-	struct bench_stats s;
-
-	/* Prep valid keypair + ciphertext so enc/dec measure real work. */
-	pqc_kem_keypair(pk, sk);
-	pqc_kem_enc(ct, ss, pk);
-
-	bench_run(pqc_scheme_name, "keygen", op_kem_keypair, NULL, BENCH_ITERS, &s);
-	bench_run(pqc_scheme_name, "encap",  op_kem_enc,     NULL, BENCH_ITERS, &s);
-	bench_run(pqc_scheme_name, "decap",  op_kem_dec,     NULL, BENCH_ITERS, &s);
-}
-
-static void run_sign(void)
-{
-	struct bench_stats s;
-	size_t siglen;
-
-	pqc_sign_keypair(pk, sk);
-	pqc_sign_sign(sig, &siglen, msg, sizeof(msg), sk);
-
-	bench_run(pqc_scheme_name, "keygen", op_sign_keypair, NULL, BENCH_ITERS, &s);
-	bench_run(pqc_scheme_name, "sign",   op_sign_sign,    NULL, BENCH_ITERS, &s);
-	bench_run(pqc_scheme_name, "verify", op_sign_verify,  NULL, BENCH_ITERS, &s);
-}
-
-/* Correctness gate run before benchmarking - numbers from a broken import are
- * meaningless, so bench only if the scheme validates. Returns 0 on pass.
- *
- * KAT builds (CONFIG_PQM4_GLUE_KAT) use the deterministic PRNG: the KAT run must
- * be the FIRST and ONLY RNG consumer to stay aligned with testvectors-host, so
- * we run the KAT alone and skip the round-trip (and, in main, the benchmark). */
-static int validate_scheme(void)
-{
-#if defined(CONFIG_PQM4_GLUE_NISTKAT)
-	/* Official NIST KAT: nistkat.c prints per-field OK/MISMATCH + PASS/FAIL. */
-	return pqc_nistkat_selftest();
-#elif defined(CONFIG_PQM4_GLUE_KAT)
-	int rc = pqc_kat_selftest();
-	printk("KAT %s (%s) rc=%d\n", rc == 0 ? "PASS" : "FAIL",
-	       pqc_scheme_name, rc);
-	return rc;
+#if PQC_FEATURE_PQM4
+#include "pqm4_bench.h"
+#endif
+#if PQC_FEATURE_WOLF
+#include "wolf_bench.h"
+#endif
+#if PQC_FEATURE_CLASSIC
+#include "baseline_classic.h"
+#endif
+#if PQC_FEATURE_NET
+#include "net_bench.h"
+#endif
+#if PQC_FEATURE_LEDS
+#include "led_play.h"
+#endif
+#if PQC_FEATURE_KAT
+#include "kat_classic.h"
+#if defined(CONFIG_PQM4_GLUE_RNG_SURF)
+#include "surfkat.h"
 #else
-	int rc = pqc_selftest();
-	printk("SELFTEST %s (%s) rc=%d\n", rc == 0 ? "PASS" : "FAIL",
-	       pqc_scheme_name, rc);
-	return rc;
+#include "nistkat.h"
 #endif
-}
-
-/* ---- Classical baseline (Mbed TLS) - implemented in src/baseline_classic.c -- */
-#if defined(SCHEME_KIND_RSA) || defined(SCHEME_KIND_ECDSA)
-void baseline_classic_run(void);   /* forward decl */
 #endif
 
-/* ---- Board bring-up LED light play - implemented in src/led_play.c ---------- */
-#if defined(SCHEME_KIND_LEDS)
-void led_play_run(void);           /* forward decl; never returns */
+/************************ Private Variables ***********************************/
+
+/* Autorun order is fixed so two captures from different days line up row for
+ * row: pqm4 first (the reference implementation), wolfCrypt against it, the
+ * classical baselines that quantify the cost of transition, the RNG rows that
+ * let the share of each of those be computed, and finally the transport -
+ * last because it depends on a reachable peer and must not delay the crypto
+ * rows if there is none. The KAT image measures nothing, so it has no
+ * providers. */
+static const BenchProvider_t *const app_providers[] = {
+#if !PQC_FEATURE_KAT
+#if PQC_FEATURE_PQM4
+	&Pqm4Bench_Provider,
 #endif
+#if PQC_FEATURE_WOLF
+	&WolfBench_Provider,
+#endif
+#if PQC_FEATURE_CLASSIC
+	&BaselineClassic_Provider,
+#endif
+#if PQC_FEATURE_ANY_CRYPTO
+	&RngBench_Provider,
+#endif
+#if PQC_FEATURE_NET
+	&NetBench_Provider,
+#endif
+#endif /* !PQC_FEATURE_KAT */
+	NULL   /* keeps the array non-empty; never counted */
+};
+
+/************************ Private Function Declarations ***********************/
+
+static void App_RunAll(uint32_t iteration_count);
+
+#if PQC_FEATURE_KAT
+static int App_RunKnownAnswerTests(void);
+#endif
+
+/************************ Public Functions ************************************/
 
 int main(void)
 {
-	printk("\n=== pqc-cortexm-bench | scheme=%s ===\n", pqc_scheme_name);
-	bench_init();
-	bench_config_print();
-	if (bench_selftest() != 0) {
-		/* Timing counter is dead; rows would be all-zero. Keep going so the
-		 * failure is visible in the capture, but the numbers are not usable. */
-	}
-	bench_print_header();
-
-	switch (pqc_scheme_kind) {
-	case PQC_KIND_KEM:
-		if (validate_scheme() == 0) {
-			/* KAT images validate only; deterministic-RNG cycles aren't
-			 * representative, so skip benchmarking. */
-			if (!IS_ENABLED(CONFIG_PQM4_GLUE_KAT) &&
-			    !IS_ENABLED(CONFIG_PQM4_GLUE_NISTKAT)) {
-				run_kem();
-			}
-		}
-		break;
-	case PQC_KIND_SIGN:
-		if (validate_scheme() == 0) {
-			if (!IS_ENABLED(CONFIG_PQM4_GLUE_KAT) &&
-			    !IS_ENABLED(CONFIG_PQM4_GLUE_NISTKAT)) {
-				run_sign();
-			}
-		}
-		break;
-#if defined(SCHEME_KIND_RSA) || defined(SCHEME_KIND_ECDSA)
-	case PQC_KIND_RSA:
-	case PQC_KIND_ECDSA:
-		baseline_classic_run();
-		break;
+	const Command_Config_t command_config = {
+		.providers = app_providers,
+		.provider_count = ARRAY_SIZE(app_providers) - 1U,
+		.autorun = App_RunAll,
+#if PQC_FEATURE_KAT
+		.known_answer_tests = App_RunKnownAnswerTests,
+#else
+		.known_answer_tests = NULL,
 #endif
-#if defined(SCHEME_KIND_LEDS)
-	case PQC_KIND_LEDS:
-		printk("play leds %d\n", pqc_scheme_kind);
-		led_play_run();   /* board smoke test; loops until reset */
-		break;
-#endif
-	default:
-		printk("unknown scheme kind %d\n", pqc_scheme_kind);
-		break;
-	}
+	};
 
-	printk("=== done ===\n");
+	/* Parsed by host/pqbench/device.py (BANNER_RE) to confirm the board is
+	 * running the image that was requested. */
+	printk("\n=== pqc-cortexm-bench | image=%s ===\n", PQC_IMAGE_NAME);
+
+	/* A missing trigger GPIO only costs external energy capture. */
+	(void)Bench_Initialize();
+	Bench_PrintBoardConfiguration();
+
+	/* A stalled counter zeroes every row; keep going so the warning is
+	 * visible in the capture. */
+	(void)Bench_VerifyCycleCounter();
+
+#if PQC_FEATURE_NET
+	/* Before any crypto row: keep the network stack idle until the
+	 * transport rows run. */
+	NetBench_Prepare();
+#endif
+
+#if PQC_FEATURE_LEDS
+	LedPlay_Run();   /* board smoke test; loops until reset */
+#endif
+
+	Bench_PrintCsvHeader();
+
+	/* Serves the boot window, the autorun and then commands forever; prints
+	 * the "=== done ===" sentinel after every autorun and every BYE. */
+	Command_Run(&command_config);
 	return 0;
 }
+
+/************************ Private Functions ***********************************/
+
+/* The full sequence: every provider, every cell. iteration_count 0 keeps each
+ * operation's own default. */
+static void App_RunAll(uint32_t iteration_count)
+{
+	const BenchProvider_Request_t request = {
+		.scheme_filter = NULL,
+		.operation_filter = NULL,
+		.iteration_count = iteration_count,
+	};
+	size_t index;
+
+#if PQC_FEATURE_KAT
+	ARG_UNUSED(request);
+	ARG_UNUSED(index);
+	(void)App_RunKnownAnswerTests();
+#else
+	printk("# image: %s - %u provider(s)\n", PQC_IMAGE_NAME,
+	       (unsigned int)(ARRAY_SIZE(app_providers) - 1U));
+	for (index = 0U; index < (ARRAY_SIZE(app_providers) - 1U); index++) {
+		/* Each provider prints its own rows and diagnostics; a provider
+		 * that cannot start (no link, no entropy) must not stop the rest. */
+		(void)app_providers[index]->run(&request);
+	}
+#endif
+}
+
+#if PQC_FEATURE_KAT
+/* Correctness only. The scripted RNG must be the ONLY consumer of randombytes()
+ * while these run, which is why this image registers no benchmark provider.
+ * Returns 0 when every vector matched. */
+static int App_RunKnownAnswerTests(void)
+{
+	int pqc_rc;
+	int classic_rc;
+
+#if defined(CONFIG_PQM4_GLUE_RNG_SURF)
+	pqc_rc = SurfKat_Run();
+#else
+	pqc_rc = NistKat_Run();
+#endif
+	classic_rc = KatClassic_Run();
+
+	printk("KAT SUMMARY %s (pqc rc=%d, classic rc=%d)\n",
+	       ((pqc_rc == 0) && (classic_rc == 0)) ? "PASS" : "FAIL", pqc_rc,
+	       classic_rc);
+	return ((pqc_rc == 0) && (classic_rc == 0)) ? 0 : -1;
+}
+#endif

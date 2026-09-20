@@ -1,0 +1,40 @@
+{
+  "generated_by": "modules/pqc_core/vendor.py - do not edit by hand",
+  "kem": {
+    "ml-kem-1024": {
+      "ct": 1568,
+      "pk": 1568,
+      "sk": 3168,
+      "ss": 32
+    },
+    "ml-kem-512": {
+      "ct": 768,
+      "pk": 800,
+      "sk": 1632,
+      "ss": 32
+    },
+    "ml-kem-768": {
+      "ct": 1088,
+      "pk": 1184,
+      "sk": 2400,
+      "ss": 32
+    }
+  },
+  "sign": {
+    "ml-dsa-44": {
+      "pk": 1312,
+      "sig": 2420,
+      "sk": 2560
+    },
+    "ml-dsa-65": {
+      "pk": 1952,
+      "sig": 3309,
+      "sk": 4032
+    },
+    "ml-dsa-87": {
+      "pk": 2592,
+      "sig": 4627,
+      "sk": 4896
+    }
+  }
+}

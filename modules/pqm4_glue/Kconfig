@@ -1,47 +1,51 @@
 # pqm4_glue module options.
 #
-# Scheme selection is driven by the CMake cache var SCHEME (see CMakeLists.txt),
-# not Kconfig, so one build command picks the algorithm+level per image:
-#   west build -b nucleo_h753zi pqc-cortexm-bench -- -DSCHEME=ml-kem-768
-#
-# This Kconfig only carries build-tuning knobs.
+# The image (and so whether pqm4 is in it at all) is chosen by -DIMAGE from
+# images.json, not by Kconfig. This file only carries build-tuning knobs.
 
 config PQM4_GLUE
 	bool
 	default y
 	help
-	  Glue that compiles selected pqm4 sources with a Zephyr-native HAL.
+	  Glue that compiles the vendored pqm4 registry with a Zephyr-native HAL.
 
 config PQM4_GLUE_LOWRAM
-	bool "Use pqm4 m4fstack (low-RAM) implementation instead of the speed variant"
+	bool "Use pqm4 m4fstack (low-RAM) implementations instead of the speed variants"
 	default n
 	help
-	  Selects pqm4's 'm4fstack' implementation for both KEM and SIGN instead of
-	  the default speed variant (KEM 'm4fspeed', SIGN 'm4f'). m4fstack trades
-	  cycles for a much smaller peak stack - use it if a scheme (typically
-	  ML-DSA-87 keygen) overflows the main stack. Both variants are Cortex-M
-	  assembly; pqm4 ships no portable-C implementation for these schemes.
+	  Selects pqm4's 'm4fstack' implementation for every KEM and SIGN scheme
+	  instead of the default speed variants (KEM 'm4fspeed', SIGN 'm4f').
+	  m4fstack trades cycles for a much smaller peak stack. Both variants are
+	  Cortex-M assembly; pqm4 ships no portable-C implementation for these
+	  schemes.
 
-config PQM4_GLUE_KAT
-	bool "Build a deterministic KAT image (fixed-seed randombytes)"
-	default n
+choice PQM4_GLUE_RNG
+	prompt "randombytes() provider for pqm4"
+	default PQM4_GLUE_RNG_CSPRNG
 	help
-	  Replaces the CSPRNG randombytes() with the deterministic PRNG used by
-	  pqm4's testvectors harness (SUPERCOP 'surf', pi-digit seed), so a fixed
-	  KeyGen/Encap (or Sign) run reproduces exactly on-device. pqc_kat_selftest()
-	  then hashes the outputs and compares against the reference produced by
-	  pqm4's own `testvectors-host` on the PC. NOT for benchmarking or production
-	  - the RNG output is public and predictable.
+	  Which implementation backs the randombytes() platform contract. Only
+	  the CSPRNG may be used in an image that benchmarks; the build refuses
+	  anything else outside IMAGE=kat.
 
-config PQM4_GLUE_NISTKAT
-	bool "Build an on-device OFFICIAL NIST KAT image (ml-kem-768 only)"
-	default n
-	depends on !PQM4_GLUE_KAT
+config PQM4_GLUE_RNG_CSPRNG
+	bool "Zephyr CSPRNG (seeded from the STM32 TRNG)"
 	help
-	  Self-contained standards-conformance check: feeds the official NIST ACVP
-	  seeds (d||z for KeyGen, m for Encaps) through a scripted randombytes and
-	  byte-compares crypto_kem_* output against NIST's expected ek/dk/c/K
-	  (embedded from usnistgov/ACVP-Server). No host toolchain, no edits to pqm4.
-	  Vectors are embedded for ml-kem-768 only; CMake errors for other SCHEMEs.
-	  Mutually exclusive with PQM4_GLUE_KAT (both replace randombytes). NOT for
-	  benchmarking or production - the RNG output is fixed and public.
+	  The real entropy path. Required for every benchmarking image.
+
+config PQM4_GLUE_RNG_NIST_SCRIPTED
+	bool "Scripted feed for the official NIST ACVP KAT"
+	help
+	  randombytes() returns bytes from a caller-set buffer, so the ACVP inputs
+	  (ML-KEM d||z and m, ML-DSA seed and rnd) reach pqm4 unmodified and its
+	  outputs can be byte-compared with NIST's expected values for all six
+	  schemes. Output is public and predictable: KAT image only.
+
+config PQM4_GLUE_RNG_SURF
+	bool "pqm4 testvectors 'surf' PRNG (digest comparison with testvectors-host)"
+	help
+	  The deterministic PRNG used by pqm4's own testvectors harness (SUPERCOP
+	  'surf', pi-digit seed). The KAT image replays pqm4's testvectors
+	  sequence per scheme and prints a SHAKE256 digest to compare with the
+	  host binary. Output is public and predictable: KAT image only.
+
+endchoice

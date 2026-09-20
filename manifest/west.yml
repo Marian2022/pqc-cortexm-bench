@@ -1,0 +1,64 @@
+# west manifest for pqc-cortexm-bench.
+#
+# WHY THIS LIVES IN manifest/ AND NOT AT THE REPO ROOT
+# ---------------------------------------------------
+# The workspace is in-tree: the repo root IS the west topdir, so the pulled
+# `zephyr/` sits inside it. If the manifest repo were the root (self.path: .),
+# west would register the root as a project, Zephyr would scan it as a module,
+# find <root>/zephyr/Kconfig - Zephyr's OWN Kconfig - and fail with
+# "recursive source of zephyr/Kconfig".
+#
+# Putting the manifest in a subdirectory that contains no zephyr/ removes the
+# ambiguity while keeping every project path identical (they resolve against
+# the topdir, not against the manifest directory).
+#
+# Enable with:
+#   west config manifest.path manifest
+#   west update
+# Revert with:
+#   west config manifest.path zephyr
+#
+# Our own code is registered through ZEPHYR_EXTRA_MODULES in CMakeLists.txt,
+# so nothing here needs to know about modules/pqm4_glue or modules/pqc_core.
+
+manifest:
+  version: "0.13"
+
+  remotes:
+    - name: zephyrproject-rtos
+      url-base: https://github.com/zephyrproject-rtos
+    - name: mupq
+      url-base: https://github.com/mupq
+    - name: wolfssl
+      url-base: https://github.com/wolfSSL
+
+  projects:
+    # --- Zephyr, pinned. `import: true` pulls the modules Zephyr itself pins,
+    #     at Zephyr's own revisions, which is what the current tree already
+    #     contains. Untouched - never edit zephyr/. ---
+    - name: zephyr
+      remote: zephyrproject-rtos
+      revision: v4.4.0
+      import: true
+
+    # --- wolfSSL: the production TLS stack, used for the PQ TLS 1.3 work and
+    #     for comparing wolfCrypt's ML-KEM/ML-DSA against pqm4's hand-optimized
+    #     assembly. GPL-2.0, so it is REFERENCED here and gitignored - never
+    #     vendored into this repo (unlike the Apache/CC0 pqm4 sources). ---
+    - name: wolfssl
+      remote: wolfssl
+      revision: ff17d489d3932bd246c68e3d6c99f9549d59be31   # master @ 2026-08-24
+      path: wolfssl
+
+    # --- pqm4: needed only to REGENERATE modules/pqc_core (vendor.py). The
+    #     build itself reads the vendored copy, so a checkout is not required
+    #     to compile - but pinning it here keeps regeneration reproducible.
+    #     submodules: true pulls mupq (fips202.c and friends). ---
+    - name: pqm4
+      remote: mupq
+      revision: cc2c1b992b602d285bd15991a566d5f17b34c1fa   # master @ 2026-06-19
+      path: pqm4
+      submodules: true
+
+  self:
+    path: manifest

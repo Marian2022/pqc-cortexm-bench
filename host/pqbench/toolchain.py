@@ -23,6 +23,36 @@ def repo() -> pathlib.Path:
     return workspace.root()
 
 
+_topdir: pathlib.Path | None = None
+
+
+def topdir() -> pathlib.Path:
+    """The west workspace topdir - where the pulled upstream projects live.
+
+    In the documented in-tree layout (see README) the topdir IS the repo root.
+    A workspace initialized out-of-tree puts it above the repo, so zephyr/,
+    wolfssl/ and pqm4/ are the repo's siblings rather than its children. Found
+    the way west finds it: the nearest directory at or above the repo holding a
+    .west/. Falls back to the repo when there is none, so a bare checkout with
+    no workspace still reports sensibly instead of walking to the filesystem
+    root.
+    """
+    global _topdir
+    if _topdir is None:
+        current = repo().resolve()
+        _topdir = current
+        for candidate in (current, *current.parents):
+            if (candidate / ".west").is_dir():
+                _topdir = candidate
+                break
+    return _topdir
+
+
+def is_in_tree() -> bool:
+    """True when the repo root is also the west topdir, as the README describes."""
+    return topdir() == repo().resolve()
+
+
 def build_root() -> pathlib.Path:
     return repo() / "build"
 
@@ -60,6 +90,8 @@ class ToolchainStatus:
     sdk_version: str | None
     wolfssl_present: bool
     pqm4_present: bool
+    # Where the upstream projects were looked for; equals the repo in-tree.
+    topdir: pathlib.Path | None = None
     problems: list = field(default_factory=list)
 
     @property
@@ -72,8 +104,10 @@ def find_west(preferred: str | None = None) -> str | None:
     candidates = []
     if preferred:
         candidates.append(preferred)
-    venv = repo() / ".venv"
-    candidates += [str(venv / "Scripts" / "west.exe"), str(venv / "bin" / "west")]
+    # The venv sits next to the workspace, which is the repo only when west was
+    # initialized in-tree; out-of-tree it belongs to the topdir. Try both.
+    for venv in dict.fromkeys((repo() / ".venv", topdir() / ".venv")):
+        candidates += [str(venv / "Scripts" / "west.exe"), str(venv / "bin" / "west")]
     for candidate in candidates:
         if candidate and pathlib.Path(candidate).is_file():
             return candidate
@@ -108,7 +142,9 @@ def check_toolchain(west_setting: str | None = None) -> ToolchainStatus:
         except (OSError, subprocess.SubprocessError) as e:
             problems.append(f"west does not run: {e}")
 
-    root = repo()
+    # The pulled upstream projects belong to the west topdir, not to the repo;
+    # the two are the same directory only in the in-tree layout.
+    root = topdir()
     zephyr = (root / "zephyr" / "CMakeLists.txt").is_file()
     if not zephyr:
         problems.append("zephyr/ is missing - run `west update`")
@@ -121,7 +157,7 @@ def check_toolchain(west_setting: str | None = None) -> ToolchainStatus:
 
     return ToolchainStatus(west=west, west_version=version, zephyr_present=zephyr,
                            sdk_version=sdk, wolfssl_present=wolfssl,
-                           pqm4_present=pqm4, problems=problems)
+                           pqm4_present=pqm4, topdir=root, problems=problems)
 
 
 def list_serial_ports() -> list:

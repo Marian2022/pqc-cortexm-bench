@@ -44,6 +44,8 @@ def _port(args) -> str:
 def cmd_doctor(args) -> int:
     status = toolchain.check_toolchain(args.west)
     print(f"workspace     {toolchain.repo()}")
+    layout = "in-tree" if toolchain.is_in_tree() else "out-of-tree"
+    print(f"west topdir   {status.topdir}  ({layout})")
     print(f"west          {status.west or 'NOT FOUND'}  {status.west_version or ''}")
     print(f"Zephyr SDK    {status.sdk_version or '?'}")
     print(f"zephyr/       {'present' if status.zephyr_present else 'MISSING'}")

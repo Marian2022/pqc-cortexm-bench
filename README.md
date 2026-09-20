@@ -50,6 +50,14 @@ pqc-cortexm-bench/      <- this repo == manifest repo == west topdir
   bootloader/ tools/    <- west-pulled, gitignored
 ```
 
+In-tree is what `west init -l manifest` below produces and what the `.gitignore` is written for.
+An **out-of-tree** workspace - `west init` run from a parent directory, so the topdir is *above*
+this repo and `zephyr/`, `wolfssl/` and `pqm4/` are the repo's siblings rather than its children -
+is also supported: both the firmware build and the host app locate the pulled projects by walking
+up to the nearest `.west/`, the same rule west itself uses, and fall back to the repo root when
+there is none. `python host/pq_bench.py doctor` prints the resolved topdir and which layout it
+found, so a "missing zephyr/" report always means genuinely missing, never merely elsewhere.
+
 ## Prerequisites
 
 Verified on **native Windows** with a Python virtualenv (WSL2 / Ubuntu also works - follow Zephyr's

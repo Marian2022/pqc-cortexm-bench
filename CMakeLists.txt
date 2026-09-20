@@ -85,12 +85,45 @@ foreach(_feature ${PQC_IMAGE_FEATURES})
   endif()
 endforeach()
 
+# The west workspace topdir, where `west update` puts the pulled projects. In
+# the documented in-tree layout that is this directory; a workspace initialized
+# out-of-tree puts them one level up. Resolved by walking up to the nearest
+# .west/ - the same rule west uses - because this runs before
+# find_package(Zephyr), which is what would otherwise define WEST_TOPDIR.
+set(PQC_TOPDIR ${CMAKE_CURRENT_SOURCE_DIR})
+set(_dir ${CMAKE_CURRENT_SOURCE_DIR})
+while(TRUE)
+  if(EXISTS ${_dir}/.west)
+    set(PQC_TOPDIR ${_dir})
+    break()
+  endif()
+  get_filename_component(_parent ${_dir} DIRECTORY)
+  if(_parent STREQUAL _dir)
+    break()
+  endif()
+  set(_dir ${_parent})
+endwhile()
+
 # wolfSSL is GPL-2.0 and referenced, not vendored.
-if(PQC_FEATURE_WOLF AND NOT EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/wolfssl/zephyr/module.yml)
-  message(FATAL_ERROR
-    "IMAGE=${IMAGE} needs wolfSSL, which is missing. It is GPL-2.0, so it is "
-    "referenced rather than vendored:\n"
-    "  git clone --depth 1 https://github.com/wolfSSL/wolfssl.git wolfssl")
+if(PQC_FEATURE_WOLF)
+  set(PQC_WOLFSSL_DIR "")
+  foreach(_candidate ${CMAKE_CURRENT_SOURCE_DIR}/wolfssl ${PQC_TOPDIR}/wolfssl)
+    if(EXISTS ${_candidate}/zephyr/module.yml)
+      set(PQC_WOLFSSL_DIR ${_candidate})
+      break()
+    endif()
+  endforeach()
+  if(NOT PQC_WOLFSSL_DIR)
+    message(FATAL_ERROR
+      "IMAGE=${IMAGE} needs wolfSSL, which is missing. It is GPL-2.0, so it is "
+      "referenced rather than vendored. Looked in "
+      "${CMAKE_CURRENT_SOURCE_DIR}/wolfssl and ${PQC_TOPDIR}/wolfssl.\n"
+      "  west update\n"
+      "or, without west:\n"
+      "  git clone --depth 1 https://github.com/wolfSSL/wolfssl.git "
+      "${PQC_TOPDIR}/wolfssl")
+  endif()
+  message(STATUS "pqc wolfssl: ${PQC_WOLFSSL_DIR}")
 endif()
 
 # ---------------------------------------------------------------------------

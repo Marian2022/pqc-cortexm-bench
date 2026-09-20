@@ -37,14 +37,14 @@
 /************************ Types ***********************************************/
 
 typedef struct {
-	uint64_t cycles_minimum;
-	uint64_t cycles_mean;
-	uint64_t cycles_p50;
-	uint64_t cycles_p95;
-	uint64_t cycles_p99;
-	uint64_t cycles_maximum;
-	uint32_t coefficient_of_variation_ppm; /* BENCH_STATS_CV_PPM_INVALID if saturated */
-	bool are_percentiles_valid;            /* false below the minimum sample count */
+   uint64_t cycles_minimum;
+   uint64_t cycles_mean;
+   uint64_t cycles_p50;
+   uint64_t cycles_p95;
+   uint64_t cycles_p99;
+   uint64_t cycles_maximum;
+   uint32_t coefficient_of_variation_ppm; /* BENCH_STATS_CV_PPM_INVALID if saturated */
+   bool are_percentiles_valid;            /* false below the minimum sample count */
 } BenchStats_Summary_t;
 
 /************************ Public Functions ************************************/
@@ -58,9 +58,7 @@ uint64_t BenchStats_IntegerSquareRoot(uint64_t value);
 
 /* Population standard deviation over the mean, in parts per million. Returns 0
  * for an empty set or a zero mean, BENCH_STATS_CV_PPM_INVALID on saturation. */
-uint32_t BenchStats_CalculateCvPpm(const uint64_t *const samples,
-				   uint32_t sample_count,
-				   uint64_t mean_cycles);
+uint32_t BenchStats_CalculateCvPpm(const uint64_t *const samples, uint32_t sample_count, uint64_t mean_cycles);
 
 /* Nearest-rank percentile index into an ascending array of value_count
  * elements: ceil(percentile * n / 100) - 1, clamped to [0, n - 1]. With n = 100
@@ -73,13 +71,10 @@ uint32_t BenchStats_NearestRankIndex(uint32_t value_count, uint32_t percentile);
  * 8.95 s at 480 MHz while the uptime clock is accurate to a millisecond or two,
  * so rounding to the nearest whole wrap is unambiguous. wrap_count (optional)
  * receives the number of wraps added back. */
-uint64_t BenchStats_ReconstructCycleDelta(uint32_t raw_delta_cycles,
-					  int64_t elapsed_ms,
-					  uint32_t cpu_hz,
-					  uint64_t *const wrap_count);
+uint64_t BenchStats_ReconstructCycleDelta(uint32_t raw_delta_cycles, int64_t elapsed_ms, uint32_t cpu_hz,
+                                          uint64_t *const wrap_count);
 
 /* Sort `samples` in place and summarise them. sample_count must be nonzero. */
-void BenchStats_Summarize(uint64_t *const samples, uint32_t sample_count,
-			  BenchStats_Summary_t *const summary);
+void BenchStats_Summarize(uint64_t *const samples, uint32_t sample_count, BenchStats_Summary_t *const summary);
 
 #endif /* COMPARE_PQC_BENCH_STATS_H_ */

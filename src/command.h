@@ -53,13 +53,13 @@
 /************************ Types ***********************************************/
 
 typedef struct {
-	const BenchProvider_t *const *providers;  /* in autorun order */
-	size_t provider_count;
-	/* Full sequence; iteration_count 0 = per-operation defaults. */
-	void (*autorun)(uint32_t iteration_count);
-	/* Known-answer tests, or NULL when the image has none. Returns 0 on
+   const BenchProvider_t *const *providers; /* in autorun order */
+   size_t provider_count;
+   /* Full sequence; iteration_count 0 = per-operation defaults. */
+   void (*autorun)(uint32_t iteration_count);
+   /* Known-answer tests, or NULL when the image has none. Returns 0 on
 	 * pass. */
-	int (*known_answer_tests)(void);
+   int (*known_answer_tests)(void);
 } Command_Config_t;
 
 /************************ Public Functions ************************************/

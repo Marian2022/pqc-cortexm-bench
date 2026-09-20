@@ -18,10 +18,8 @@
 
 /************************ Defines *********************************************/
 
-#if !defined(PQC_FEATURE_PQM4) || !defined(PQC_FEATURE_WOLF) ||      \
-	!defined(PQC_FEATURE_CLASSIC) || !defined(PQC_FEATURE_NET) || \
-	!defined(PQC_FEATURE_KAT) || !defined(PQC_FEATURE_LEDS) ||    \
-	!defined(PQC_IMAGE_NAME)
+#if !defined(PQC_FEATURE_PQM4) || !defined(PQC_FEATURE_WOLF) || !defined(PQC_FEATURE_CLASSIC) || \
+      !defined(PQC_FEATURE_NET) || !defined(PQC_FEATURE_KAT) || !defined(PQC_FEATURE_LEDS) || !defined(PQC_IMAGE_NAME)
 #error "PQC_FEATURE_* / PQC_IMAGE_NAME come from images.json via the top-level CMakeLists - build with -DIMAGE=<name>"
 #endif
 

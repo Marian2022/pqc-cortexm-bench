@@ -27,6 +27,6 @@
 /* static const in the header: each user gets a read-only copy the compiler can
  * place in flash, and no extra source file is needed for 32 bytes. */
 static const uint8_t bench_message_buffer[BENCH_MESSAGE_LENGTH_BYTES] __maybe_unused =
-	"compare_pqc_algo benchmark msg.";
+      "compare_pqc_algo benchmark msg.";
 
 #endif /* COMPARE_PQC_BENCH_MESSAGE_H_ */

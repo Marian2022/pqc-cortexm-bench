@@ -47,13 +47,13 @@
 /************************ Types ***********************************************/
 
 typedef enum {
-	BENCH_STATUS_OK = 0,
-	BENCH_STATUS_INVALID_ARGUMENT = 1,    /* NULL pointer or zero iterations */
-	BENCH_STATUS_TRIGGER_UNAVAILABLE = 2, /* trigger GPIO present, unusable  */
-	BENCH_STATUS_COUNTER_STALLED = 3,     /* DWT CYCCNT does not advance     */
-	BENCH_STATUS_OPERATION_FAILED = 4,    /* the measured callback failed    */
-	BENCH_STATUS_NAME_TRUNCATED = 5,      /* a label did not fit its field   */
-	BENCH_STATUS_ABORTED = 6              /* a host asked for command mode   */
+   BENCH_STATUS_OK = 0,
+   BENCH_STATUS_INVALID_ARGUMENT = 1,    /* NULL pointer or zero iterations */
+   BENCH_STATUS_TRIGGER_UNAVAILABLE = 2, /* trigger GPIO present, unusable  */
+   BENCH_STATUS_COUNTER_STALLED = 3,     /* DWT CYCCNT does not advance     */
+   BENCH_STATUS_OPERATION_FAILED = 4,    /* the measured callback failed    */
+   BENCH_STATUS_NAME_TRUNCATED = 5,      /* a label did not fit its field   */
+   BENCH_STATUS_ABORTED = 6              /* a host asked for command mode   */
 } Bench_Status_t;
 
 /* One measured operation. Returns the provider's own status code (pqm4, PSA,
@@ -66,62 +66,62 @@ typedef int (*Bench_OperationFunction_t)(void *context);
  * must not be billed to the operation, such as releasing the key a keygen just
  * created. A nonzero cleanup status stops the row like a failed operation. */
 typedef struct {
-	const char *scheme_name;
-	const char *operation_name;
-	Bench_OperationFunction_t operation_function;
-	Bench_OperationFunction_t cleanup_function;
-	void *context;
+   const char *scheme_name;
+   const char *operation_name;
+   Bench_OperationFunction_t operation_function;
+   Bench_OperationFunction_t cleanup_function;
+   void *context;
 } Bench_Operation_t;
 
 /* Sampled once at boot and attached to every row: a cycle count is meaningless
  * without the clock and cache state it was measured under. */
 typedef struct {
-	uint32_t cpu_hz;
-	uint16_t device_id;              /* DBGMCU IDCODE bits [11:0]  */
-	uint16_t revision_id;            /* DBGMCU IDCODE bits [31:16] */
-	uint8_t flash_wait_states;
-	bool is_icache_enabled_hw;       /* SCB->CCR.IC - authoritative      */
-	bool is_dcache_enabled_hw;       /* SCB->CCR.DC - Kconfig can lie    */
-	bool is_icache_enabled_kconfig;
-	bool is_dcache_enabled_kconfig;
+   uint32_t cpu_hz;
+   uint16_t device_id;   /* DBGMCU IDCODE bits [11:0]  */
+   uint16_t revision_id; /* DBGMCU IDCODE bits [31:16] */
+   uint8_t flash_wait_states;
+   bool is_icache_enabled_hw; /* SCB->CCR.IC - authoritative      */
+   bool is_dcache_enabled_hw; /* SCB->CCR.DC - Kconfig can lie    */
+   bool is_icache_enabled_kconfig;
+   bool is_dcache_enabled_kconfig;
 } Bench_BoardConfig_t;
 
 /* One row, self-contained: owns its names and carries the board configuration
  * it was measured under. Cycle counts are wrap-corrected DWT CYCCNT values. */
 typedef struct {
-	char provider_name[BENCH_PROVIDER_NAME_BYTES];   /* "pqm4", "wolfcrypt" */
-	char scheme_name[BENCH_SCHEME_NAME_BYTES];       /* "ml-kem-768"        */
-	char operation_name[BENCH_OPERATION_NAME_BYTES]; /* "encap"             */
-	uint32_t cpu_hz;
-	bool is_icache_enabled_hw;
-	bool is_dcache_enabled_hw;
-	uint8_t flash_wait_states;
-	uint16_t revision_id;
-	uint32_t iteration_count;           /* samples actually collected   */
-	uint32_t iteration_count_requested; /* before clamping / early stop */
-	uint32_t warmup_count;
-	uint64_t cycles_minimum;            /* perturbation-free lower bound */
-	uint64_t cycles_mean;
-	uint64_t cycles_p50;                /* nearest-rank percentiles     */
-	uint64_t cycles_p95;
-	uint64_t cycles_p99;
-	uint64_t cycles_maximum;
-	bool are_percentiles_valid;         /* false below 20 samples       */
-	uint32_t coefficient_of_variation_ppm; /* BENCH_STATS_CV_PPM_INVALID if saturated */
-	uint64_t cycles_first;              /* very first call, cold cache  */
-	uint64_t wrap_count_maximum;        /* CYCCNT wraps corrected in one call */
-	uint32_t stack_used_bytes;          /* this row only; BENCH_NOT_MEASURED */
-	uint32_t heap_used_bytes;           /* peak above start; BENCH_NOT_MEASURED */
-	int last_operation_rc;
+   char provider_name[BENCH_PROVIDER_NAME_BYTES];   /* "pqm4", "wolfcrypt" */
+   char scheme_name[BENCH_SCHEME_NAME_BYTES];       /* "ml-kem-768"        */
+   char operation_name[BENCH_OPERATION_NAME_BYTES]; /* "encap"             */
+   uint32_t cpu_hz;
+   bool is_icache_enabled_hw;
+   bool is_dcache_enabled_hw;
+   uint8_t flash_wait_states;
+   uint16_t revision_id;
+   uint32_t iteration_count;           /* samples actually collected   */
+   uint32_t iteration_count_requested; /* before clamping / early stop */
+   uint32_t warmup_count;
+   uint64_t cycles_minimum; /* perturbation-free lower bound */
+   uint64_t cycles_mean;
+   uint64_t cycles_p50; /* nearest-rank percentiles     */
+   uint64_t cycles_p95;
+   uint64_t cycles_p99;
+   uint64_t cycles_maximum;
+   bool are_percentiles_valid;            /* false below 20 samples       */
+   uint32_t coefficient_of_variation_ppm; /* BENCH_STATS_CV_PPM_INVALID if saturated */
+   uint64_t cycles_first;                 /* very first call, cold cache  */
+   uint64_t wrap_count_maximum;           /* CYCCNT wraps corrected in one call */
+   uint32_t stack_used_bytes;             /* this row only; BENCH_NOT_MEASURED */
+   uint32_t heap_used_bytes;              /* peak above start; BENCH_NOT_MEASURED */
+   int last_operation_rc;
 } Bench_Stats_t;
 
 /* An optional heap whose peak usage can be attributed to one row. begin()
  * snapshots current usage and resets the peak; end() returns false if the
  * figure is unavailable, else the peak bytes above the snapshot. */
 typedef struct {
-	const char *name;
-	void (*begin)(void);
-	bool (*end)(size_t *const peak_bytes);
+   const char *name;
+   void (*begin)(void);
+   bool (*end)(size_t *const peak_bytes);
 } Bench_HeapProbe_t;
 
 /************************ Public Functions ************************************/
@@ -197,25 +197,20 @@ Bench_Status_t Bench_RegisterHeapProbe(const Bench_HeapProbe_t *const probe);
  * OPERATION_FAILED, or NAME_TRUNCATED (measured, but a label was cut).
  * Not reentrant, not ISR-safe - the sample buffer is module-static.
  */
-Bench_Status_t Bench_MeasureOperation(const Bench_Operation_t *const operation,
-				      uint32_t iteration_count,
-				      Bench_Stats_t *const stats);
+Bench_Status_t Bench_MeasureOperation(const Bench_Operation_t *const operation, uint32_t iteration_count,
+                                      Bench_Stats_t *const stats);
 
 /* One CSV row for `stats`, in the column order of Bench_PrintCsvHeader(). */
 void Bench_PrintRow(const Bench_Stats_t *const stats);
 
 /* Measure then print. Returns the Bench_MeasureOperation() status. */
-Bench_Status_t Bench_RunOperationEx(const Bench_Operation_t *const operation,
-				    uint32_t iteration_count,
-				    Bench_Stats_t *const stats);
+Bench_Status_t Bench_RunOperationEx(const Bench_Operation_t *const operation, uint32_t iteration_count,
+                                    Bench_Stats_t *const stats);
 
 /* Shorthand for the common case with no cleanup hook. */
-Bench_Status_t Bench_RunOperation(const char *const scheme_name,
-				  const char *const operation_name,
-				  Bench_OperationFunction_t operation_function,
-				  void *context,
-				  uint32_t iteration_count,
-				  Bench_Stats_t *const stats);
+Bench_Status_t Bench_RunOperation(const char *const scheme_name, const char *const operation_name,
+                                  Bench_OperationFunction_t operation_function, void *context, uint32_t iteration_count,
+                                  Bench_Stats_t *const stats);
 
 /* The CSV column header, generated from the same table as the rows. */
 void Bench_PrintCsvHeader(void);

@@ -67,22 +67,22 @@
 static const BenchProvider_t *const app_providers[] = {
 #if !PQC_FEATURE_KAT
 #if PQC_FEATURE_PQM4
-	&Pqm4Bench_Provider,
+      &Pqm4Bench_Provider,
 #endif
 #if PQC_FEATURE_WOLF
-	&WolfBench_Provider,
+      &WolfBench_Provider,
 #endif
 #if PQC_FEATURE_CLASSIC
-	&BaselineClassic_Provider,
+      &BaselineClassic_Provider,
 #endif
 #if PQC_FEATURE_ANY_CRYPTO
-	&RngBench_Provider,
+      &RngBench_Provider,
 #endif
 #if PQC_FEATURE_NET
-	&NetBench_Provider,
+      &NetBench_Provider,
 #endif
-#endif /* !PQC_FEATURE_KAT */
-	NULL   /* keeps the array non-empty; never counted */
+#endif     /* !PQC_FEATURE_KAT */
+      NULL /* keeps the array non-empty; never counted */
 };
 
 /************************ Private Function Declarations ***********************/
@@ -97,45 +97,45 @@ static int App_RunKnownAnswerTests(void);
 
 int main(void)
 {
-	const Command_Config_t command_config = {
-		.providers = app_providers,
-		.provider_count = ARRAY_SIZE(app_providers) - 1U,
-		.autorun = App_RunAll,
+   const Command_Config_t command_config = {
+         .providers = app_providers,
+         .provider_count = ARRAY_SIZE(app_providers) - 1U,
+         .autorun = App_RunAll,
 #if PQC_FEATURE_KAT
-		.known_answer_tests = App_RunKnownAnswerTests,
+         .known_answer_tests = App_RunKnownAnswerTests,
 #else
-		.known_answer_tests = NULL,
+         .known_answer_tests = NULL,
 #endif
-	};
+   };
 
-	/* Parsed by host/pqbench/device.py (BANNER_RE) to confirm the board is
+   /* Parsed by host/pqbench/device.py (BANNER_RE) to confirm the board is
 	 * running the image that was requested. */
-	printk("\n=== pqc-cortexm-bench | image=%s ===\n", PQC_IMAGE_NAME);
+   printk("\n=== pqc-cortexm-bench | image=%s ===\n", PQC_IMAGE_NAME);
 
-	/* A missing trigger GPIO only costs external energy capture. */
-	(void)Bench_Initialize();
-	Bench_PrintBoardConfiguration();
+   /* A missing trigger GPIO only costs external energy capture. */
+   (void)Bench_Initialize();
+   Bench_PrintBoardConfiguration();
 
-	/* A stalled counter zeroes every row; keep going so the warning is
+   /* A stalled counter zeroes every row; keep going so the warning is
 	 * visible in the capture. */
-	(void)Bench_VerifyCycleCounter();
+   (void)Bench_VerifyCycleCounter();
 
 #if PQC_FEATURE_NET
-	/* Before any crypto row: keep the network stack idle until the
+   /* Before any crypto row: keep the network stack idle until the
 	 * transport rows run. */
-	NetBench_Prepare();
+   NetBench_Prepare();
 #endif
 
 #if PQC_FEATURE_LEDS
-	LedPlay_Run();   /* board smoke test; loops until reset */
+   LedPlay_Run(); /* board smoke test; loops until reset */
 #endif
 
-	Bench_PrintCsvHeader();
+   Bench_PrintCsvHeader();
 
-	/* Serves the boot window, the autorun and then commands forever; prints
+   /* Serves the boot window, the autorun and then commands forever; prints
 	 * the "=== done ===" sentinel after every autorun and every BYE. */
-	Command_Run(&command_config);
-	return 0;
+   Command_Run(&command_config);
+   return 0;
 }
 
 /************************ Private Functions ***********************************/
@@ -144,25 +144,24 @@ int main(void)
  * operation's own default. */
 static void App_RunAll(uint32_t iteration_count)
 {
-	const BenchProvider_Request_t request = {
-		.scheme_filter = NULL,
-		.operation_filter = NULL,
-		.iteration_count = iteration_count,
-	};
-	size_t index;
+   const BenchProvider_Request_t request = {
+         .scheme_filter = NULL,
+         .operation_filter = NULL,
+         .iteration_count = iteration_count,
+   };
+   size_t index;
 
 #if PQC_FEATURE_KAT
-	ARG_UNUSED(request);
-	ARG_UNUSED(index);
-	(void)App_RunKnownAnswerTests();
+   ARG_UNUSED(request);
+   ARG_UNUSED(index);
+   (void)App_RunKnownAnswerTests();
 #else
-	printk("# image: %s - %u provider(s)\n", PQC_IMAGE_NAME,
-	       (unsigned int)(ARRAY_SIZE(app_providers) - 1U));
-	for (index = 0U; index < (ARRAY_SIZE(app_providers) - 1U); index++) {
-		/* Each provider prints its own rows and diagnostics; a provider
+   printk("# image: %s - %u provider(s)\n", PQC_IMAGE_NAME, (unsigned int)(ARRAY_SIZE(app_providers) - 1U));
+   for (index = 0U; index < (ARRAY_SIZE(app_providers) - 1U); index++) {
+      /* Each provider prints its own rows and diagnostics; a provider
 		 * that cannot start (no link, no entropy) must not stop the rest. */
-		(void)app_providers[index]->run(&request);
-	}
+      (void)app_providers[index]->run(&request);
+   }
 #endif
 }
 
@@ -172,19 +171,18 @@ static void App_RunAll(uint32_t iteration_count)
  * Returns 0 when every vector matched. */
 static int App_RunKnownAnswerTests(void)
 {
-	int pqc_rc;
-	int classic_rc;
+   int pqc_rc;
+   int classic_rc;
 
 #if defined(CONFIG_PQM4_GLUE_RNG_SURF)
-	pqc_rc = SurfKat_Run();
+   pqc_rc = SurfKat_Run();
 #else
-	pqc_rc = NistKat_Run();
+   pqc_rc = NistKat_Run();
 #endif
-	classic_rc = KatClassic_Run();
+   classic_rc = KatClassic_Run();
 
-	printk("KAT SUMMARY %s (pqc rc=%d, classic rc=%d)\n",
-	       ((pqc_rc == 0) && (classic_rc == 0)) ? "PASS" : "FAIL", pqc_rc,
-	       classic_rc);
-	return ((pqc_rc == 0) && (classic_rc == 0)) ? 0 : -1;
+   printk("KAT SUMMARY %s (pqc rc=%d, classic rc=%d)\n", ((pqc_rc == 0) && (classic_rc == 0)) ? "PASS" : "FAIL", pqc_rc,
+          classic_rc);
+   return ((pqc_rc == 0) && (classic_rc == 0)) ? 0 : -1;
 }
 #endif

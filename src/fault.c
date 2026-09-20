@@ -26,13 +26,13 @@
 
 void k_sys_fatal_error_handler(unsigned int reason, const struct arch_esf *esf)
 {
-	ARG_UNUSED(esf);
+   ARG_UNUSED(esf);
 
-	/* Parsed by host/pqbench/device.py (FAULT_RE). */
-	printk("\n=== FAULT reason=%u ===\n", reason);
+   /* Parsed by host/pqbench/device.py (FAULT_RE). */
+   printk("\n=== FAULT reason=%u ===\n", reason);
 
-	/* Halt rather than return: returning would let the kernel abort only the
+   /* Halt rather than return: returning would let the kernel abort only the
 	 * faulting thread, and a half-working bench that keeps printing rows is
 	 * worse than a stopped one. */
-	k_fatal_halt(reason);
+   k_fatal_halt(reason);
 }

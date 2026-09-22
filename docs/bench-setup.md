@@ -168,5 +168,6 @@ setup (device as client), and would have to be revisited when TLS arrives.
 - Python virtualenv at `.venv` with `host/requirements.txt` installed
   (PySide6 only if the GUI is used).
 - Zephyr SDK 1.0.1 at `C:/Users/Marian/zephyr-sdk-1.0.1`.
-- `west update` after `west config manifest.path manifest`, which fetches the
-  pinned zephyr, wolfssl and pqm4 trees.
+- `west init -l pqc-cortexm-bench` from the workspace topdir, then `west update`,
+  which fetches the pinned zephyr, wolfssl and pqm4 trees beside this repo
+  (T2 topology - see the README).

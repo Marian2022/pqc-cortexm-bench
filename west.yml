@@ -1,22 +1,32 @@
 # west manifest for pqc-cortexm-bench.
 #
-# WHY THIS LIVES IN manifest/ AND NOT AT THE REPO ROOT
-# ---------------------------------------------------
-# The workspace is in-tree: the repo root IS the west topdir, so the pulled
-# `zephyr/` sits inside it. If the manifest repo were the root (self.path: .),
-# west would register the root as a project, Zephyr would scan it as a module,
-# find <root>/zephyr/Kconfig - Zephyr's OWN Kconfig - and fail with
-# "recursive source of zephyr/Kconfig".
+# TOPOLOGY: T2 (star, application is the manifest repo)
+# -----------------------------------------------------
+# The workspace topdir is the PARENT of this repo, so the pulled projects are
+# this repo's siblings, not its children:
 #
-# Putting the manifest in a subdirectory that contains no zephyr/ removes the
-# ambiguity while keeping every project path identical (they resolve against
-# the topdir, not against the manifest directory).
+#   pqc_workspace/          <- west topdir, holds .west/
+#     pqc-cortexm-bench/    <- this repo == manifest repo (self: path below)
+#     zephyr/ wolfssl/ pqm4/ modules/ bootloader/ tools/
 #
-# Enable with:
-#   west config manifest.path manifest
-#   west update
-# Revert with:
-#   west config manifest.path zephyr
+# `self: path:` is what names this repo's directory inside the topdir, both for
+# `west init -l pqc-cortexm-bench` and for a bootstrap `west init -m <url>`,
+# which clones the manifest repo to <topdir>/<self.path>. Clone this repo as
+# `pqc-cortexm-bench` so the directory name and `self: path:` agree.
+#
+# WHY THE MANIFEST IS AT THE REPO ROOT (it used to be in manifest/)
+# ----------------------------------------------------------------
+# The old layout was in-tree: the repo root WAS the topdir, so the pulled
+# `zephyr/` sat inside this repo. That broke a root manifest - west registered
+# the topdir as a project, Zephyr scanned it as a module, found
+# <root>/zephyr/Kconfig (Zephyr's OWN Kconfig) and died with "recursive source
+# of zephyr/Kconfig". The manifest was moved into manifest/ to dodge that.
+#
+# Under T2 the ambiguity is gone: this repo contains no zephyr/ subdirectory,
+# so Zephyr's module scan finds nothing to recurse into and a root manifest is
+# the canonical arrangement. The workaround was also what BLOCKED T2 - west's
+# `init -l <dir>` sets topdir to the PARENT of the manifest directory, so
+# `west init -l manifest` could only ever make this repo the topdir.
 #
 # Our own code is registered through ZEPHYR_EXTRA_MODULES in CMakeLists.txt,
 # so nothing here needs to know about modules/pqm4_glue or modules/pqc_core.
@@ -61,4 +71,4 @@ manifest:
       submodules: true
 
   self:
-    path: manifest
+    path: pqc-cortexm-bench

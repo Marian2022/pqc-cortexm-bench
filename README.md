@@ -10,7 +10,7 @@ Master's thesis (Andrisoaie Marian) - objectives O1 (implement + KAT-validate PQ
 cycles/RAM/Flash/energy), O3 (classical comparison), O4 (a PQC secure channel over Ethernet).
 See [`CLAUDE.md`](CLAUDE.md) for full context and [`WBS.md`](WBS.md) for current status.
 
-## Architecture (in-tree west workspace)
+## Architecture (T2 workspace / star topology)
 
 This repo is the **west manifest repo** and holds **all** project code. Zephyr, wolfSSL and pqm4
 are pulled **untouched** as pinned upstream `west` projects.
@@ -24,39 +24,58 @@ checkout**, and never trips over git symlinks on Windows. `modules/pqm4_glue/` c
 vendored tree and supplies the Zephyr-native platform contract pqm4 expects (RNG, DWT timing,
 output).
 
-> **Hard rule:** never edit `zephyr/`, `pqm4/` or `wolfssl/`. All changes live in this repo's own
-> files (`src/`, `boards/`, `conf/`, `modules/pqm4_glue/`, `modules/pqc_core/`, `host/`,
-> `CMakeLists.txt`, `prj.conf`, `Kconfig`, `images.json`, `manifest/west.yml`).
+> **Hard rule:** never edit `../zephyr`, `../pqm4` or `../wolfssl`. All changes live in this repo's
+> own files (`src/`, `boards/`, `conf/`, `modules/pqm4_glue/`, `modules/pqc_core/`, `host/`,
+> `CMakeLists.txt`, `prj.conf`, `Kconfig`, `images.json`, `west.yml`).
 
-The workspace is **in-tree**: the repo root is also the `west` topdir, so the pinned upstream
-projects are pulled as subdirectories here (all `west`-managed and `.gitignore`d). The manifest
-lives in `manifest/`, **not** at the repo root - see the header of
-[`manifest/west.yml`](manifest/west.yml) for why: with a root manifest, west registers the topdir
-as a project, Zephyr scans it as a module, finds `<root>/zephyr/Kconfig` and fails with
-"recursive source of zephyr/Kconfig".
+The base platform uses Zephyr's **T2 "workspace / star" application topology**: this repo is the
+manifest repo, and the `west` topdir is its **parent**, so the pinned upstream projects are pulled as
+this repo's **siblings**. `west.yml` sits at the repo root and names this directory through
+`self: path: pqc-cortexm-bench`, so **clone the repo under that name** and the manifest agrees with
+where it actually is. Use a dedicated workspace directory - do **not** make the thesis folder the
+topdir.
 
 ```
-pqc-cortexm-bench/      <- this repo == manifest repo == west topdir
-  manifest/west.yml     <- the west manifest (tracked)
-  CMakeLists.txt, prj.conf, Kconfig, images.json   <- app build, bench knobs, image catalog
-  src/ boards/ conf/    <- firmware, board files, config fragments
-  modules/pqm4_glue/    <- glue module: platform contract + build of the vendored tree (tracked)
-  modules/pqc_core/     <- VENDORED pqm4 sources, symlinks resolved (tracked)
-  host/ scripts/ tests/ docs/   <- host app, packaging, host-side tests, documentation
-  zephyr/               <- pinned upstream, untouched  (west-pulled, gitignored)
-  wolfssl/              <- pinned upstream, untouched  (west-pulled, gitignored; GPL-2.0)
-  pqm4/                 <- pinned upstream; needed only to REGENERATE pqc_core (gitignored)
-  modules/...           <- Zephyr's own modules (hal_stm32, cmsis, mbedtls), gitignored
-  bootloader/ tools/    <- west-pulled, gitignored
+<workspace>/              <- west topdir (holds .west/); not a git repo
+  pqc-cortexm-bench/      <- this repo == manifest repo (my code, the replaceable part)
+    west.yml              <- the west manifest (tracked)
+    CMakeLists.txt, prj.conf, Kconfig, images.json  <- app build, bench knobs, image catalog
+    src/ boards/ conf/    <- firmware, board files, config fragments
+    modules/pqm4_glue/    <- glue module: platform contract + build of the vendored tree (tracked)
+    modules/pqc_core/     <- VENDORED pqm4 sources, symlinks resolved (tracked)
+    host/ scripts/ tests/ docs/   <- host app, packaging, host-side tests, documentation
+    build/ results/       <- build output and captured runs (gitignored, stay in the repo)
+  zephyr/                 <- pinned upstream, untouched  (west-pulled)
+  wolfssl/                <- pinned upstream, untouched  (west-pulled; GPL-2.0)
+  pqm4/                   <- pinned upstream, untouched; needed only to REGENERATE pqc_core
+  modules/                <- Zephyr's own modules (hal_stm32, cmsis, mbedtls), untouched
+  bootloader/ tools/      <- west-pulled
+  .venv/                  <- the Python virtualenv
 ```
 
-In-tree is what `west init -l manifest` below produces and what the `.gitignore` is written for.
-An **out-of-tree** workspace - `west init` run from a parent directory, so the topdir is *above*
-this repo and `zephyr/`, `wolfssl/` and `pqm4/` are the repo's siblings rather than its children -
-is also supported: both the firmware build and the host app locate the pulled projects by walking
-up to the nearest `.west/`, the same rule west itself uses, and fall back to the repo root when
-there is none. `python host/pq_bench.py doctor` prints the resolved topdir and which layout it
-found, so a "missing zephyr/" report always means genuinely missing, never merely elsewhere.
+T2 is what keeps the "never edit upstream" rule structural rather than a matter of discipline: the
+pulled trees are not inside this repo at all, so no `.gitignore` entry stands between them and a
+stray `git add -A`. Nothing above `pqc-cortexm-bench/` is version-controlled.
+
+**`build/` and `results/` stay inside the repo**, unlike the upstream trees: the host app resolves
+both against the repo root, not the topdir (`host/pqbench/toolchain.py`). That is why the build
+commands below run from the repo root rather than from the topdir.
+
+The **legacy in-tree workspace** - `west init -l manifest` run inside the repo, which made the repo
+root itself the topdir and pulled `zephyr/` into it - still builds. Both the firmware build
+([`CMakeLists.txt`](CMakeLists.txt)) and the host app (`host/pqbench/toolchain.py`) locate the
+pulled projects by walking up to the nearest `.west/`, the same rule west itself uses, and fall
+back to the repo root when there is none. See [migrating below](#migrating-from-the-old-in-tree-workspace).
+`python host/pq_bench.py doctor` prints the resolved topdir and the layout it found, so a
+"missing zephyr/" report always means genuinely missing, never merely elsewhere. (It labels a T2
+workspace `out-of-tree`, since it reports the topdir's position relative to the repo.)
+
+Why the manifest moved to the repo root: in-tree, a root manifest made west register the topdir as
+a project, Zephyr scanned it as a module, found `<root>/zephyr/Kconfig` - Zephyr's *own* Kconfig -
+and failed with "recursive source of zephyr/Kconfig". Under T2 this repo contains no `zephyr/`, so
+the ambiguity is gone. The `manifest/` workaround was also what *blocked* T2: `west init -l <dir>`
+makes the **parent of the manifest directory** the topdir, so `west init -l manifest` could only
+ever make this repo the topdir. Full story in the header of [`west.yml`](west.yml).
 
 ## Prerequisites
 
@@ -66,54 +85,87 @@ Getting Started there instead). Into an activated venv:
 - This repo's host tooling, which includes `west`: `pip install -r requirements.txt`.
 - The PQC Bench app: `pip install -r host/requirements.txt`.
 - CMake + Ninja: `pip install cmake ninja` (or system installs).
-- Zephyr SDK **1.0.1** (matches `zephyr/SDK_VERSION`) - installed in step 4 below.
+- Zephyr SDK **1.0.1** (matches `SDK_VERSION` in the pulled `zephyr/`, the topdir's) - installed in
+  step 4 below.
 - A flash tool for the on-board ST-Link: the Zephyr SDK bundles **OpenOCD** (what these docs use).
   ST's STM32CubeProgrammer also works and is the board's default runner.
 
 ## Set up the workspace (from zero)
 
-All commands run from the **repo root** (which is the west workspace topdir). Activate the venv
-first. A fresh clone contains only tracked files - `manifest/`, `src/`, `modules/pqm4_glue/`,
-`modules/pqc_core/`, `host/` and the build files - so everything else arrives in step 2.
+Steps 0-4 run from the **workspace topdir** (`<workspace>/`), the directory that *contains* this
+repo. Later sections build, and those run from the **repo root**; each block says which. A fresh
+clone contains only tracked files - `west.yml`, `src/`, `modules/pqm4_glue/`, `modules/pqc_core/`,
+`host/` and the build files - so everything upstream arrives in step 2.
 
 ```powershell
+# 0) Create a dedicated workspace dir (NOT the thesis folder) and put this repo in it.
+#    Keep the directory name: it has to match `self: path:` in west.yml.
+mkdir <workspace> ; cd <workspace>
+git clone <this-repo-url> pqc-cortexm-bench      # or copy this folder here
+
 # 1) Host tooling (west, pyserial, pandas, ... plus the app's own deps).
 python -m venv .venv
 .venv\Scripts\activate
-pip install -r requirements.txt
-pip install -r host/requirements.txt
+pip install -r pqc-cortexm-bench\requirements.txt
+pip install -r pqc-cortexm-bench\host\requirements.txt
 
-# 2) Initialize west against the manifest in manifest/ - NOT `-l .`, there is no root west.yml,
-#    and a root manifest breaks Zephyr's Kconfig (see manifest/west.yml). Then pull the pinned
-#    upstream trees: zephyr + the modules it pins, wolfssl, and pqm4 (with submodules).
-west init -l manifest
+# 2) Initialize west against the repo's root west.yml. `-l` makes the PARENT of the given
+#    directory the topdir, so running this from <workspace>\ is what puts the pulled trees
+#    beside the repo instead of inside it. Then pull the pinned upstream projects: zephyr +
+#    the modules it pins, wolfssl, and pqm4 (with submodules).
+west init -l pqc-cortexm-bench
 west update
+west zephyr-export
 
 # 3) Install Zephyr's OWN Python build deps (jsonschema, pyelftools, ...), now that zephyr/ exists.
 #    This is separate from requirements.txt and only possible after `west update`.
-pip install -r zephyr/scripts/requirements.txt
+pip install -r zephyr\scripts\requirements.txt
 
 # 4) Install the matching ARM toolchain (Zephyr SDK 1.0.1, ARM only, ~1 GB).
 west sdk install -t arm-zephyr-eabi
 
-# 5) Confirm the upstream trees are pristine (hard rule).
+# 5) Confirm the upstream trees are pristine (hard rule). From the repo root these are ../zephyr
+#    and friends - the point of T2 is that they are never inside it.
 git -C zephyr status ; git -C wolfssl status ; git -C pqm4 status   # must show no changes
 ```
 
-If an existing workspace was initialized the old way, point it at the right manifest without
-re-cloning:
+Steps 0 and 2 can be collapsed into a bootstrap `west init`, which clones the manifest repo itself
+and places it at `self: path:` - that is, `<workspace>\pqc-cortexm-bench`:
 
 ```powershell
-west config manifest.path manifest
+west init -m <this-repo-url> <workspace>
+cd <workspace> ; west update
+```
+
+The venv can live at the topdir (as above) or inside the repo; the host app looks in both.
+
+### Migrating from the old in-tree workspace
+
+An existing in-tree workspace - `.west/` and `zephyr/` *inside* the repo - moves up one level.
+`west update` re-fetches everything, so the simple version just discards the pulled trees:
+
+```powershell
+# From inside the repo, which is the OLD topdir.
+git pull                                        # brings in the root west.yml
+Remove-Item -Recurse -Force .west, build        # old topdir marker; build/ caches absolute paths
+Remove-Item -Recurse -Force zephyr, wolfssl, pqm4, bootloader, tools -ErrorAction SilentlyContinue
+Get-ChildItem modules -Exclude pqm4_glue, pqc_core | Remove-Item -Recurse -Force
+
+cd ..                                           # the new topdir
+west init -l pqc-cortexm-bench
 west update
 ```
 
+To avoid re-downloading, `Move-Item` those same directories up one level instead of deleting them,
+then run `west init -l` and `west update`; west adopts the existing checkouts. Either way delete
+`build/`, whose `CMakeCache.txt` holds absolute paths to the old locations.
+
 Two notes on step 2:
 
-- **wolfSSL is GPL-2.0**, so it is *referenced* by the manifest and gitignored, never vendored into
-  this repo (unlike the Apache/CC0 pqm4 sources). `west update` fetches it; if you skipped that,
-  the `unified` and `wolf-all` builds fail with a message telling you to
-  `git clone --depth 1 https://github.com/wolfSSL/wolfssl.git wolfssl`.
+- **wolfSSL is GPL-2.0**, so it is *referenced* by the manifest and lives outside this repo, never
+  vendored into it (unlike the Apache/CC0 pqm4 sources). `west update` fetches it; if you skipped
+  that, the `unified` and `wolf-all` builds fail with a message naming both places CMake looked
+  and the `git clone --depth 1 https://github.com/wolfSSL/wolfssl.git` that fixes it.
 - **pqm4 is optional for building.** It is pinned so `modules/pqc_core/vendor.py` can regenerate
   the vendored tree reproducibly; the firmware compiles from `modules/pqc_core/`, which is already
   in the clone.
@@ -125,7 +177,12 @@ Two notes on step 2:
 
 **One image holds every scheme.** `-DIMAGE=<name>` selects which providers an image carries;
 which algorithm and operation is measured is chosen at RUN time over the serial port, so
-changing what you measure never needs a rebuild. Run from the repo root (`.` is the app dir).
+changing what you measure never needs a rebuild.
+
+**Run these from the repo root** (`.` is the app dir), not from the topdir. West finds the topdir by
+walking up, so building from either place works, but `-d build/<image>` is relative to the cwd and
+the host app only looks for build directories under the repo. From the topdir the equivalent is
+`west build -b nucleo_h753zi pqc-cortexm-bench -d pqc-cortexm-bench/build/unified ...`.
 
 | IMAGE | Contains |
 |---|---|
@@ -289,7 +346,7 @@ address on the direct link and a firewall rule. That is recorded, with the comma
 
 ## Pinned revisions
 
-All pinned in [`manifest/west.yml`](manifest/west.yml); bump deliberately.
+All pinned in [`west.yml`](west.yml); bump deliberately.
 
 - Zephyr: `v4.4.0` line (4.4.99), which imports the modules Zephyr itself pins.
 - Zephyr SDK: `1.0.1` (`zephyr/SDK_VERSION`).

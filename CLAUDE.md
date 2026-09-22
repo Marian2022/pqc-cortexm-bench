@@ -32,17 +32,28 @@ RSA/ECDSA.** This folder (`pqc-cortexm-bench`) is the **benchmarking workbench**
 
 ## Base platform & the hard architectural rule
 
-**Base platform = Zephyr RTOS**, in an **in-tree west workspace**: the repo root IS the west
-topdir, so the pinned upstream projects are pulled as subdirectories here and gitignored.
-The manifest is `manifest/west.yml`, NOT a root `west.yml` - a root manifest makes west register
-the topdir as a project, Zephyr then scans it as a module, finds `<root>/zephyr/Kconfig` and dies
-with "recursive source of zephyr/Kconfig". Set up with `west init -l manifest` (or
-`west config manifest.path manifest` on an existing workspace) + `west update`.
+**Base platform = Zephyr RTOS**, using the **T2 "workspace / star" application topology**: this repo
+is the manifest repo (`west.yml` at its root, `self: path: pqc-cortexm-bench`) and the west topdir is
+its PARENT, so the pinned upstream projects are pulled as this repo's SIBLINGS. Set up with
+`west init -l pqc-cortexm-bench` from the workspace dir + `west update`. Clone the repo under that
+exact name so the directory and `self: path:` agree.
 
-> **HARD RULE - never edit `zephyr/`, `pqm4/` or `wolfssl/`.**
-> They are pinned upstream `west` projects, pulled untouched. **ALL of my code lives in this
-> repo's own tracked files.** This keeps upstream pristine and makes my part fully replaceable.
-> Verify with `git -C zephyr status`, `git -C wolfssl status`, `git -C pqm4 status` -> no changes.
+The manifest used to live in `manifest/` for a while, when the workspace was in-tree (repo root ==
+topdir): a root manifest then made west register the topdir as a project, Zephyr scanned it as a
+module, found `<root>/zephyr/Kconfig` and died with "recursive source of zephyr/Kconfig". Under T2
+this repo contains no `zephyr/`, so the workaround is unnecessary - and it was also what blocked T2,
+since `west init -l <dir>` makes the PARENT of the manifest directory the topdir. The legacy in-tree
+layout still builds: both the CMake build and the host app resolve the topdir by walking up to the
+nearest `.west/`. See the README for the migration.
+
+> **HARD RULE - never edit `../zephyr`, `../pqm4` or `../wolfssl`.**
+> They are pinned upstream `west` projects, pulled untouched, and under T2 they are not inside this
+> repo at all. **ALL of my code lives in this repo's own tracked files.** This keeps upstream
+> pristine and makes my part fully replaceable. Verify from the topdir with `git -C zephyr status`,
+> `git -C wolfssl status`, `git -C pqm4 status` -> no changes.
+>
+> Exception: `build/` and `results/` DO live inside this repo - the host app resolves both against
+> the repo root, not the topdir.
 
 - **Board:** `nucleo_h753zi` (STM32H753ZI, Cortex-M7 @ 480 MHz, 2 MB Flash / 1 MB SRAM).
   Has CRYP/HASH accelerators (AES/hash) but **no public-key accelerator** -> RSA/ECDSA run in
@@ -83,11 +94,12 @@ pqm4 sources need a small platform contract normally supplied by pqm4's own Make
 
 ## Layout
 
-Tracked (mine). Everything else at the topdir is west-pulled and gitignored.
+Tracked (mine). Everything beside this repo in the topdir is west-pulled and outside git entirely.
 
 ```
-pqc-cortexm-bench/           <- manifest repo == west topdir
-  manifest/west.yml          <- pins zephyr, wolfssl, pqm4
+<workspace>/                 <- west topdir (.west/); zephyr/ wolfssl/ pqm4/ modules/ live HERE
+pqc-cortexm-bench/           <- this repo == manifest repo, a sibling of those
+  west.yml                   <- pins zephyr, wolfssl, pqm4; self: path: pqc-cortexm-bench
   CMakeLists.txt             <- reads images.json, layers conf/ fragments per feature
   prj.conf, Kconfig          <- base config; bench/command-loop knobs (in the boot banner)
   images.json                <- the image catalog: features, conf fragments, sources

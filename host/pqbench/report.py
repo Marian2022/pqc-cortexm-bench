@@ -153,6 +153,31 @@ def write_report(run_dir) -> pathlib.Path:
                             "pqc_vs_classical")
         lines += ["", f"![PQC vs classical]({path})"]
 
+    # ---- Cost of transition: key establishment ----
+    # The other half of the comparison. ML-KEM replaces ECDH, not ECDSA, so the
+    # signature table above says nothing about the key-exchange side of a
+    # handshake; without this one it would simply be missing from the report.
+    kex_ops = ("keygen", "encap", "decap", "derive")
+    kex_rows = [r for r in results if r.op in kex_ops
+                and catalog.kind(r.scheme) in ("kem", "classic-kex")]
+    if kex_rows and any(catalog.kind(r.scheme) == "classic-kex" for r in kex_rows):
+        lines += ["", "## Cost of transition: key establishment (median ms)", "",
+                  "ML-KEM's classical counterpart is ECDHE P-256, not ECDSA. One end of an "
+                  "exchange costs `keygen` plus one operation on what the peer sent - "
+                  "`decap` for ML-KEM, `derive` for ECDH - so those two columns are the "
+                  "like-for-like pair."]
+        ops = [op for op in kex_ops if any(r.op == op for r in kex_rows)]
+        groups = {}
+        for r in kex_rows:
+            groups.setdefault((r.provider, r.scheme), {}).setdefault(r.op, []).append(r.latency_ms)
+        rows = [[p, s] + [f"{statistics.mean(v[op]):.3f}" if op in v else "-" for op in ops]
+                for (p, s), v in groups.items()]
+        lines += [""] + _md_table(["Provider", "Scheme"] + ops, rows)
+        _write_csv(tables / "key_establishment.csv", ["provider", "scheme"] + ops, rows)
+        path = _save_figure(figures.key_establishment(results, LIGHT_STYLE), figure_dir,
+                            "key_establishment")
+        lines += ["", f"![Key establishment]({path})"]
+
     # ---- RNG share ----
     share_rows = figures.rng_share_rows(results)
     if share_rows:

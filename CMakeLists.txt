@@ -179,6 +179,14 @@ endforeach()
 
 target_include_directories(app PRIVATE src)
 
+# conf/mbedtls.conf points TF_PSA_CRYPTO_USER_CONFIG_FILE at a header in src/.
+# That header is included by the Mbed TLS sources, which are a different target
+# from `app`, so the directory has to be visible Zephyr-wide rather than just
+# to this application.
+if(PQC_FEATURE_CLASSIC)
+  zephyr_include_directories(${CMAKE_CURRENT_SOURCE_DIR}/src)
+endif()
+
 foreach(_feature ${PQC_ALL_FEATURES})
   string(TOUPPER ${_feature} _upper)
   if(PQC_FEATURE_${_upper})

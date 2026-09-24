@@ -67,6 +67,25 @@
  * suspect and the row is flagged. */
 #define IMPLAUSIBLE_WRAP_COUNT 1000U
 
+/* How often a long row stops to ask whether a host wants command mode.
+ *
+ * The console is never read inside a timed call, and the UART has no receive
+ * buffer behind uart_poll_in(), so every byte arriving while one runs is
+ * overwritten and lost. With rows like 100 x RSA-2048 sign (~27 s) or
+ * ML-DSA-87 keygen, that leaves the board deaf for tens of seconds at a time
+ * and a host retrying every few seconds is never heard - the interruptible
+ * autorun stops working on exactly the images where waiting hurts most.
+ *
+ * Polling BETWEEN iterations shrinks that deaf window from a whole row to one
+ * iteration. It is rate-limited rather than done every time because the poll
+ * touches a peripheral and can evict cache lines the next iteration would
+ * otherwise find warm: at this interval a fast row finishes before the first
+ * poll and is not perturbed at all, while a slow row - the only kind where
+ * being deaf matters - becomes interruptible within this bound.
+ *
+ * Never inside Bench_TimeOneCall(), so no measured window can contain it. */
+#define BENCH_ABORT_POLL_INTERVAL_MS 250
+
 #define MAXIMUM_HEAP_PROBES 4U
 
 /* CONFIG_INIT_STACKS fill value (zephyr/kernel/thread.c). */
@@ -358,6 +377,8 @@ Bench_Status_t Bench_MeasureOperation(const Bench_Operation_t *const operation, 
    uint64_t wrap_count_maximum = 0U;
    int operation_rc = 0;
    uintptr_t stack_reference = 0U;
+   int64_t last_abort_poll_ms;
+   bool is_aborted_mid_row = false;
 
    if ((operation == NULL) || (operation->scheme_name == NULL) || (operation->operation_name == NULL) ||
        (operation->operation_function == NULL) || (stats == NULL) || (iteration_count == 0U)) {
@@ -416,6 +437,7 @@ Bench_Status_t Bench_MeasureOperation(const Bench_Operation_t *const operation, 
       }
    }
 
+   last_abort_poll_ms = k_uptime_get();
    while ((operation_rc == 0) && (collected_count < requested_count)) {
       uint64_t wraps = 0U;
 
@@ -435,6 +457,27 @@ Bench_Status_t Bench_MeasureOperation(const Bench_Operation_t *const operation, 
       if ((operation_rc == 0) && (operation->cleanup_function != NULL)) {
          operation_rc = operation->cleanup_function(operation->context);
       }
+
+      /* Give a waiting host a chance to be heard part-way through a long
+		 * row; see BENCH_ABORT_POLL_INTERVAL_MS. The row is ABANDONED rather
+		 * than reported: a sample set cut short at an arbitrary point is not
+		 * a measurement, and printing it would put a row in the CSV that no
+		 * protocol knob accounts for. */
+      if ((operation_rc == 0) && (collected_count < requested_count) &&
+          ((k_uptime_get() - last_abort_poll_ms) >= BENCH_ABORT_POLL_INTERVAL_MS)) {
+         last_abort_poll_ms = k_uptime_get();
+         if (Bench_IsAborted()) {
+            is_aborted_mid_row = true;
+            break;
+         }
+      }
+   }
+
+   if (is_aborted_mid_row) {
+      /* Balance Bench_BeginHeapProbes() above; the figure is discarded with
+		 * the rest of the row. */
+      (void)Bench_EndHeapProbes();
+      return BENCH_STATUS_ABORTED;
    }
 
    stats->stack_used_bytes = BENCH_NOT_MEASURED;

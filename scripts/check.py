@@ -12,6 +12,9 @@ Checks, in order:
            byte-identical to upstream and a few files carry non-ASCII citations.
   vendor   modules/pqc_core/vendor.py --check (no unresolved symlink stubs,
            hashes match UPSTREAM.md, generated headers are current).
+  katvec   src/kat/classic_vectors.h still matches tools/gen_classic_kat.py, so
+           the known answers the board is judged against cannot be hand-edited.
+           SKIP without pyca/cryptography.
   pytest   host/tests (host engine: parsing, catalog, footprint, runner).
   ctest    tests/host_c (the firmware's pure statistics code, compiled for the
            host). Uses gcc/clang on PATH, else gcc inside WSL; reported as
@@ -74,15 +77,41 @@ def to_wsl_path(path: pathlib.Path) -> str:
 
 def check_ascii() -> tuple:
     offenders = []
+    skipped = 0
     for name in owned_files():
         data = (ROOT / name).read_bytes()
+        # The ASCII rule is about files a compiler or a reader parses as text -
+        # sources, build files, YAML, docs. A binary asset (a .docx is a ZIP, a
+        # .png is compressed bytes) can never satisfy it, so scanning one only
+        # produces a failure nobody can act on except by deleting the file. Git's
+        # own heuristic is used: a NUL byte means binary.
+        if b"\x00" in data:
+            skipped += 1
+            continue
         for line_number, line in enumerate(data.split(b"\n"), start=1):
             if any(byte > 0x7F for byte in line):
                 offenders.append(f"{name}:{line_number}")
                 break
     if offenders:
         return FAIL, "non-ASCII bytes in:\n  " + "\n  ".join(offenders)
-    return PASS, "all owned files are 7-bit ASCII"
+    return PASS, f"all owned text files are 7-bit ASCII ({skipped} binary skipped)"
+
+
+def check_classic_kat_vectors() -> tuple:
+    """src/kat/classic_vectors.h must still match its generator.
+
+    The header carries the expected answers the board is judged against, so a
+    hand-edit there would quietly move the goalposts rather than fail loudly.
+    Needs pyca/cryptography (host/requirements.txt); reported as SKIP when it
+    is absent, because a missing host package is not a defect in the firmware.
+    """
+    r = run([PYTHON, "tools/gen_classic_kat.py", "--check"])
+    output = (r.stdout + r.stderr).strip()
+    if r.returncode == 0:
+        return PASS, output or "classic_vectors.h matches its generator"
+    if "ModuleNotFoundError" in output or "No module named" in output:
+        return SKIP, "pyca/cryptography not installed (pip install -r host/requirements.txt)"
+    return FAIL, output
 
 
 def check_vendor() -> tuple:
@@ -186,6 +215,7 @@ def check_build() -> tuple:
 CHECKS = {
     "ascii": check_ascii,
     "vendor": check_vendor,
+    "katvec": check_classic_kat_vectors,
     "pytest": check_pytest,
     "ctest": check_ctest,
     "build": check_build,

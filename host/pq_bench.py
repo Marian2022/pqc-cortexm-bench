@@ -47,6 +47,8 @@ def cmd_doctor(args) -> int:
     layout = "in-tree" if toolchain.is_in_tree() else "out-of-tree"
     print(f"west topdir   {status.topdir}  ({layout})")
     print(f"west          {status.west or 'NOT FOUND'}  {status.west_version or ''}")
+    print(f"cmake         {status.cmake or 'NOT FOUND'}")
+    print(f"ninja         {status.ninja or 'NOT FOUND'}")
     print(f"Zephyr SDK    {status.sdk_version or '?'}")
     print(f"zephyr/       {'present' if status.zephyr_present else 'MISSING'}")
     print(f"wolfssl/      {'present' if status.wolfssl_present else 'MISSING'}")

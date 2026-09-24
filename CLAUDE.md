@@ -9,9 +9,9 @@ resource-constrained ARM Cortex-M IoT device, and compare it head-to-head with c
 RSA/ECDSA.** This folder (`pqc-cortexm-bench`) is the **benchmarking workbench**.
 
 - Student: Andrisoaie Marian - Master, year I.
-- Thesis brief: [`../Problema_4_Tema_Disertatie_TRL.docx`](../Problema_4_Tema_Disertatie_TRL.docx)
+- Thesis brief: `../../Doc/Problema_4_Tema_Disertatie_TRL.docx` (a copy also sits in `docs/`)
 - Bare-metal 3-month bench plan (superseded as the *base platform*, still valid for the
-  measurement methodology / energy / plots): [`../Plan_Bench_PQC_3luni.md`](../Plan_Bench_PQC_3luni.md)
+  measurement methodology / energy / plots): `../../Doc/Plan_Bench_PQC_3luni.md`
 - Approved plan for this Zephyr re-base: `~/.claude/plans/enumerated-weaving-sphinx.md`
 
 ### Algorithms under comparison
@@ -149,8 +149,10 @@ or `python host/pq_bench_gui.py`. See `docs/host-app.md`.
   few carry non-ASCII in paper citations. Editing them to satisfy this rule would destroy the
   byte-identical provenance claim, so they are excluded from the check instead.
 - **C style is documented in `docs/coding-style.md`** and is NOT Zephyr's: `camelCase` functions,
-  `PascalCase` types, `s_` file-scope statics, banner comment blocks, tabs at 8 columns, 80-column
-  wrap, MISRA-informed with a deviation table. It deliberately differs from Zephyr and pqm4 so a
+  `PascalCase` types, banner comment blocks, MISRA-informed with a deviation table. Layout is
+  enforced by `.clang-format`, which is the authority: **3 spaces, never a tab, 120 columns**
+  (not the tabs-at-8 / 80-column rule this file used to state). File-scope statics are prefixed
+  per module (`bench_`, `baseline_`, `command_`), matching the surrounding file. It deliberately differs from Zephyr and pqm4 so a
   reader can tell the three bodies of code apart. Identifiers fixed by an external contract
   (`randombytes`, `hal_*`, `crypto_kem_*`, `crypto_sign_*`) keep their upstream spelling.
 - Every image carries every scheme; selection is at run time. Symbol clashes are avoided by the

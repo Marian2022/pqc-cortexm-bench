@@ -17,3 +17,10 @@ PySide6>=6.5
 # (python scripts/build_app.py). Not needed just to use the bench.
 pytest>=8.0
 pyinstaller>=6.0
+
+# Regenerates the classical known answers (tools/gen_classic_kat.py) and lets
+# `scripts/check.py katvec` confirm src/kat/classic_vectors.h still matches
+# them. It supplies the INDEPENDENT implementation those answers come from -
+# an expected answer produced by the code under test would prove nothing - so
+# it is a dev dependency, not a runtime one. Without it that check SKIPs.
+cryptography>=42.0

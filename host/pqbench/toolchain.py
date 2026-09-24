@@ -92,11 +92,16 @@ class ToolchainStatus:
     pqm4_present: bool
     # Where the upstream projects were looked for; equals the repo in-tree.
     topdir: pathlib.Path | None = None
+    # The two host build tools Zephyr needs but does NOT install: they are not
+    # in zephyr/scripts/requirements.txt and not in this repo's requirements.
+    cmake: str | None = None
+    ninja: str | None = None
     problems: list = field(default_factory=list)
 
     @property
     def is_ready(self) -> bool:
-        return self.west is not None and self.zephyr_present
+        return (self.west is not None and self.zephyr_present
+                and self.cmake is not None and self.ninja is not None)
 
 
 def find_west(preferred: str | None = None) -> str | None:
@@ -155,9 +160,29 @@ def check_toolchain(west_setting: str | None = None) -> ToolchainStatus:
         problems.append("wolfssl/ is missing - images with wolfCrypt will not build")
     pqm4 = (root / "pqm4" / "crypto_kem").is_dir()
 
+    # CMake and Ninja are host build tools, not Python packages: Zephyr treats
+    # them as prerequisites and installs neither, so they are absent from both
+    # zephyr/scripts/requirements.txt and this repo's requirements.txt. Missing
+    # Ninja in particular fails late and obscurely - CMake configures all the
+    # way through devicetree and Kconfig, then stops with "unable to find a
+    # build program corresponding to Ninja" - so checking here turns a puzzling
+    # build failure into one line of doctor output.
+    # Resolved through west's own environment so this reports what a build
+    # would actually use, not merely what is on the interactive PATH.
+    environment = tool_environment(west)
+    search_path = environment.get("PATH")
+    cmake = shutil.which("cmake", path=search_path)
+    ninja = shutil.which("ninja", path=search_path)
+    if cmake is None:
+        problems.append("cmake not found - pip install cmake (or install it system-wide)")
+    if ninja is None:
+        problems.append("ninja not found - pip install ninja (or install it system-wide); "
+                        "without it every build stops at 'CMAKE_MAKE_PROGRAM is not set'")
+
     return ToolchainStatus(west=west, west_version=version, zephyr_present=zephyr,
                            sdk_version=sdk, wolfssl_present=wolfssl,
-                           pqm4_present=pqm4, topdir=root, problems=problems)
+                           pqm4_present=pqm4, topdir=root, cmake=cmake, ninja=ninja,
+                           problems=problems)
 
 
 def list_serial_ports() -> list:

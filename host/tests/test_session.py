@@ -207,12 +207,23 @@ def test_autorun_is_interrupted_by_cmd(board_session):
     assert s.command("ID", timeout_s=5).ok
 
 
-def test_old_firmware_that_never_listens_is_reported_clearly(board_session):
+def test_a_board_that_never_accepts_cmd_is_reported_clearly(board_session):
+    """The message has to name the real cause and an action the user can take.
+
+    It used to blame stale firmware outright. The usual cause is more ordinary:
+    a row like RSA-2048 sign keeps the board busy for tens of seconds, so the
+    host simply has not waited long enough. Both remedies - wait longer, or let
+    the autorun finish and attach to the idle board - must be stated, with
+    reflashing as the last resort rather than the first suggestion.
+    """
     s, _board = board_session(autorun=True, interruptible=False)
     with pytest.raises(CaptureTimeout) as error:
         s.enter_command_mode(timeout_s=1.5)
     message = str(error.value)
-    assert "autorun" in message and "boot window" in message
+    assert "autorun" in message
+    assert "timeout" in message or "longer" in message
+    assert "idle" in message
+    assert "reflash" in message
 
 
 def test_banner_parsing_accepts_old_and_new_form():

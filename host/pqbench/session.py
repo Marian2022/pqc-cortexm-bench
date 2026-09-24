@@ -235,9 +235,13 @@ class BoardSession:
             if remaining <= 0:
                 raise CaptureTimeout(
                     ("the board is running its autorun sequence and did not "
-                     "accept CMD - firmware older than the interruptible "
-                     "command loop only listens during the boot window, so "
-                     "either reflash it or reset the board" if is_autorunning else
+                     "accept CMD in time. A row that takes tens of seconds "
+                     "(RSA-2048, ML-DSA-87) keeps the board busy, so give it "
+                     "longer - raise the attach timeout - or simply let the "
+                     "autorun finish: it goes idle afterwards and listens "
+                     "forever. If it never accepts CMD, the firmware predates "
+                     "the console FIFO and the mid-row poll; reflash it."
+                     if is_autorunning else
                      "the board did not enter command mode - is the current "
                      "firmware flashed, and is this the board's port?"), seen)
             self.write_line(ENTER_COMMAND)

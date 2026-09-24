@@ -183,6 +183,61 @@ def pqc_vs_classical(results: list, style: Style) -> Figure:
     return figure
 
 
+def key_establishment(results: list, style: Style) -> Figure:
+    """Key-establishment cost of transition: ML-KEM next to ECDHE P-256.
+
+    The companion to pqc_vs_classical(), which only covers signatures. ML-KEM's
+    classical counterpart is ECDH, not ECDSA - one agrees a secret, the other
+    authenticates - so without this chart the half of a handshake that ML-KEM
+    actually replaces has no comparison at all.
+
+    Both sides are shown as ONE END of an exchange, which is what makes them
+    comparable: each party generates an ephemeral key, then does one operation
+    with what the peer sent.
+
+        ML-KEM   keygen + decap    (the side that publishes an encapsulation key)
+        ECDH     keygen + derive   (symmetric; either end does the same work)
+    """
+    peer_op = {"kem": "decap", "classic-kex": "derive"}
+    rows = [r for r in results if r.ok
+            and catalog.kind(r.scheme) in peer_op
+            and r.op in ("keygen", "decap", "derive")]
+    if not rows:
+        return _empty(style, "Measure ML-KEM and ECDH P-256 to see this chart")
+
+    groups = _average_by(rows, lambda r: (r.provider, r.scheme, r.op))
+    keys = list(dict.fromkeys((r.provider, r.scheme) for r in rows))
+    labels, series = [], {"keygen": [], "peer": []}
+    for provider, scheme in keys:
+        values = {}
+        for name, op in (("keygen", "keygen"), ("peer", peer_op[catalog.kind(scheme)])):
+            members = groups.get((provider, scheme, op), [])
+            values[name] = statistics.mean(_ms(m) for m in members) if members else 0.0
+        if not any(values.values()):
+            continue
+        labels.append(f"{provider}\n{scheme}")
+        for name in series:
+            series[name].append(values[name])
+    if not labels:
+        return _empty(style, "Measure ML-KEM and ECDH P-256 to see this chart")
+
+    figure, axes = _figure(style, 10.0, 5.0)
+    width = 0.38
+    axes.bar([i - width / 2 for i in range(len(labels))], series["keygen"], width,
+             label="keygen", color=SERIES_COLORS[0])
+    axes.bar([i + width / 2 for i in range(len(labels))], series["peer"], width,
+             label="decap / derive", color=SERIES_COLORS[2])
+    axes.set_xticks(range(len(labels)))
+    axes.set_xticklabels(labels, fontsize=7)
+    axes.set_yscale("log")
+    axes.set_ylabel("median latency (ms, log scale)")
+    axes.set_title("Key establishment: ML-KEM vs ECDHE P-256 (one end of the exchange)",
+                   fontsize=11)
+    _legend(axes, style)
+    figure.tight_layout()
+    return figure
+
+
 def footprint_chart(rows: list, style: Style, image: str = "", variant: str = "on") -> Figure:
     """Flash and RAM per component (rows as read from footprint.csv)."""
     selected = [r for r in rows if (not image or r.get("image") == image)
@@ -282,6 +337,7 @@ CHARTS = [
     ("latency", "Latency by scheme"),
     ("distribution", "Latency distribution"),
     ("pqc_vs_classical", "PQC vs classical signatures"),
+    ("key_establishment", "PQC vs classical key establishment"),
     ("rng_share", "RNG share"),
     ("variation", "Run-to-run variation"),
     ("footprint", "Memory footprint"),
@@ -296,6 +352,8 @@ def build(chart: str, results: list, style: Style, op: str = "keygen",
         return distribution(results, op, style)
     if chart == "pqc_vs_classical":
         return pqc_vs_classical(results, style)
+    if chart == "key_establishment":
+        return key_establishment(results, style)
     if chart == "rng_share":
         return rng_share(results, style)
     if chart == "variation":

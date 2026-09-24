@@ -32,9 +32,9 @@ built on RSA/ECDSA. WP1 to WP3 build the instrument; WP5 is the thing being meas
 
 | ID | Objective | Phase | Status |
 |---|---|---|---|
-| O1 | Implement ML-KEM + ML-DSA from pqm4, validate with NIST KAT | now | `[~]` 1 of 6 schemes validated |
-| O2 | Benchmark per op: cycles, latency, RAM, Flash, energy | now | `[~]` speed+memory path done, energy pending |
-| O3 | Compare directly with RSA-2048 / ECDSA P-256 | now | `[~]` builds, never executed on device |
+| O1 | Implement ML-KEM + ML-DSA from pqm4, validate with NIST KAT | now | `[x]` **DONE 2026-09-24** - all 6 schemes pass the official NIST ACVP vectors on device, 0 mismatches |
+| O2 | Benchmark per op: cycles, latency, RAM, Flash, energy | now | `[~]` cycles/latency/Flash/stack captured for every scheme (cache ON); cache OFF and energy outstanding |
+| O3 | Compare directly with RSA-2048 / ECDSA P-256 | now | `[x]` measured 2026-09-24 against a FAIRLY configured Mbed TLS (see T1.5.8); the pre-2026-09-24 rows are void |
 | O4 | Secure channel over Ethernet: PQC handshake against a host server, then DTLS 1.3 / MQTT | now (WP5) | `[ ]` |
 | O5 | QRNG study | later | `[ ]` |
 | O6 | Side-channel analysis | later | `[ ]` |
@@ -43,11 +43,11 @@ built on RSA/ECDSA. WP1 to WP3 build the instrument; WP5 is the thing being meas
 
 | WP | Scope | Status |
 |---|---|---|
-| WP1 | Firmware: Zephyr + pqm4 + bench harness | `[~]` core done; command loop and full scheme matrix open |
-| WP2 | Energy measurement with PPK2 | `[!]` deferred - hardware not yet owned; software seam in place |
-| WP3 | Windows host application | `[~]` engine + CLI + GUI written; GUI runtime unverified |
-| WP4 | Benchmark suite and dissertation | `[ ]` not started |
-| WP5 | PQC secure channel over Ethernet (device plus host server) | `[ ]` not started - the integration goal |
+| WP1 | Firmware: Zephyr + pqm4 + bench harness | `[x]` complete and exercised end to end on hardware |
+| WP2 | Energy measurement with PPK2 | `[ ]` PPK2 is in hand; the software seam is in place, PPK2Controller is not written |
+| WP3 | Windows host application | `[x]` engine + CLI + GUI all driven runs on hardware 2026-09-24 |
+| WP4 | Benchmark suite and dissertation | `[~]` the cache-ON dataset exists; cache-OFF, energy and the writing do not |
+| WP5 | PQC secure channel over Ethernet (device plus host server) | `[~]` transport bring-up done and measured; the handshake itself not started - **now the critical path** |
 | WP6 | Optional depth studies | `[ ]` not started, none blocking |
 
 ## Milestones
@@ -55,12 +55,12 @@ built on RSA/ECDSA. WP1 to WP3 build the instrument; WP5 is the thing being meas
 | ID | Milestone | Exit criteria | Status |
 |---|---|---|---|
 | M0 | Platform bring-up | Zephyr builds and flashes; LED test runs on board | `[x]` |
-| M1 | First PQC scheme validated | ML-KEM-768 passes the official NIST ACVP KAT on device | `[x]` |
+| M1 | First PQC scheme validated | ML-KEM-768 passes the official NIST ACVP KAT on device | `[x]` and superseded: ALL SIX pass, 0 mismatches (2026-09-24) |
 | M2 | Measurement harness credible | Self-describing rows, percentiles, CV, real stack figure, DWT selftest | `[x]` |
-| M3 | Host app usable end-to-end | One full run driven from the GUI produces a report | `[~]` |
-| M4 | Full scheme matrix builds | All 8 schemes produce a flashable image | `[!]` |
-| M5 | Complete speed + memory dataset | All 8 schemes x their ops measured and validated (O2 partial, O3) | `[ ]` |
-| M6 | Energy dataset | Energy per op for all schemes (O2 complete) | `[!]` |
+| M3 | Host app usable end-to-end | One full run driven from the GUI produces a report | `[x]` GUI drove build, flash, verify and a 72-row capture on 2026-09-24 |
+| M4 | Full scheme matrix builds | All 8 schemes produce a flashable image | `[x]` one image carries all of them; D1 resolved by the vendored tree |
+| M5 | Complete speed + memory dataset | All 8 schemes x their ops measured and validated (O2 partial, O3) | `[~]` cache-ON captured in one 72-row run (`results/20260924-232804`); cache-OFF outstanding |
+| M6 | Energy dataset | Energy per op for all schemes (O2 complete) | `[ ]` needs PPK2Controller (WP2) |
 | M7 | First PQC handshake | Board and host server complete a post-quantum handshake over Ethernet and exchange data | `[ ]` |
 | M8 | Handshake dataset | Handshake metrics for PQC and classical across security levels (O4) | `[ ]` |
 | M9 | Thesis chapters | Tables, figures and written analysis for O1-O4 | `[ ]` |
@@ -68,6 +68,68 @@ built on RSA/ECDSA. WP1 to WP3 build the instrument; WP5 is the thing being meas
 M3 and M4 are independent and can proceed in parallel. M5 needs both. M6 needs M5 plus hardware.
 M7 depends on M4 for the schemes it exercises, but its transport spike (T5.1.3) can be done at any
 time and should be done early - Ethernet bring-up is the least predictable part of WP5.
+
+---
+
+## Measured results (2026-09-24)
+
+Everything below comes from ONE capture - `results/20260924-232804`, image `unified`, caches ON,
+100 iterations, 480 MHz, flash_ws=2. Single run, single board, single configuration, so the
+comparisons are internally consistent. Medians in cycles.
+
+### PQC primitives (pqm4)
+
+| Scheme | keygen | encap / sign (p50) | decap / verify |
+|---|---|---|---|
+| ML-KEM-512 | 323,141 | 323,730 | 348,374 |
+| ML-KEM-768 | 521,237 | 534,642 | 569,375 |
+| ML-KEM-1024 | 814,792 | 825,044 | 869,055 |
+| ML-DSA-44 | 1,121,750 | 2,861,290 | 1,137,318 |
+| ML-DSA-65 | 1,996,394 | 3,675,616 | 1,926,543 |
+| ML-DSA-87 | 3,362,056 | 5,709,637 | 3,360,703 |
+
+ML-DSA signing is rejection sampling and its spread is the point, not noise: cv runs 40-57% and
+p99 is about 3x the median (ML-DSA-65: p50 3,675,616 -> p99 11,244,070). Report percentiles; a
+mean here would be indefensible.
+
+### Classical baselines (Mbed TLS PSA, fairly configured - see T1.5.8)
+
+| Scheme | keygen | sign / derive | verify |
+|---|---|---|---|
+| RSA-2048 | 1,707,747,346 (p50; cv saturated) | 77,582,800 | 3,103,108 |
+| ECDSA P-256 | 4,235,114 | 5,121,038 | 21,949,845 |
+| ECDH P-256 | 4,239,092 | 11,889,047 | - |
+
+RSA keygen is a prime search: min 301,944,170, max 6,212,323,438 over 100 samples. It has to be
+reported as a distribution, never as one number.
+
+### The headline comparison (O3 / O4)
+
+Client side of a handshake - generate an ephemeral key, do one operation on what the peer sent,
+verify one signature:
+
+| | PQC (ML-KEM-768 + ML-DSA-65) | Classical (ECDHE + ECDSA P-256) |
+|---|---|---|
+| key establishment | 1,090,612 | 16,128,139 |
+| authentication (verify) | 1,926,543 | 21,949,845 |
+| **total** | **3,017,155 cyc = 6.29 ms** | **38,077,984 cyc = 79.3 ms** |
+
+**PQC is 12.6x faster on compute.** It sends 4,397 B against 128 B (34x more), which on this link
+costs ~825 us extra - so roughly 7.2 ms against 79.4 ms end to end. On a constrained link the byte
+cost would dominate and this could invert; that is T5.6.4, and it is the honest caveat.
+
+### pqm4 versus wolfCrypt
+
+Hand-written Cortex-M assembly against portable C, same schemes, same run: pqm4 is consistently
+**1.5x to 1.9x** faster (ML-KEM-768 decap 569,375 vs 1,095,884; ML-DSA-87 verify 3,360,703 vs
+5,789,212). Memory is the opposite story and is not yet trustworthy - see T1.3.12.
+
+### Reproducibility evidence
+
+The classical rows were measured in the `classic` image and again in `unified` half an hour later
+and agree within 2.8%. The transport rows reproduce the 2026-09-22 `net-test` capture within 2%
+(64 B: 59,390 vs 59,371). Independent agreement across images and days is the main reason to
+believe the harness.
 
 ---
 
@@ -81,7 +143,7 @@ names, so they are namespaced at compile time by the generated rename headers in
 
 ### WP1.1 Platform (done)
 
-- `[x]` T1.1.1 Zephyr 4.4 in-tree west workspace, native Windows, SDK 1.0.1
+- `[x]` T1.1.1 Zephyr 4.4 west workspace (T2 out-of-tree / star), native Windows, SDK 1.0.1
 - `[x]` T1.1.2 Board config, device tree overlay, bench-trigger GPIO alias
 - `[x]` T1.1.3 LED bring-up scheme (`ledtest`) to prove the toolchain
 - `[x]` T1.1.4 pqm4 wired in as a Zephyr module with the glue contract
@@ -94,9 +156,14 @@ names, so they are namespaced at compile time by the generated rename headers in
 - `[x]` T1.2.1 Functional round-trip self-test (KEM encap/decap, sign/verify plus tamper reject)
 - `[x]` T1.2.2 Official NIST ACVP KAT for ML-KEM-768, run on device, byte-comparing ek/dk/c/K
 - `[x]` T1.2.3 Verbose annotated KAT walkthrough for understanding and for the thesis appendix
-- `[ ]` T1.2.4 KAT for ML-KEM-512 and ML-KEM-1024 (needs M4)
-- `[ ]` T1.2.5 KAT for ML-DSA-44/65/87 (needs M4; ML-DSA KAT also needs the signing seed path)
-- `[ ]` T1.2.6 Known-answer or interop check for RSA-2048 and ECDSA-P256
+- `[x]` T1.2.4 KAT for ML-KEM-512 and ML-KEM-1024 - PASS on device 2026-09-24, 0 mismatches
+- `[x]` T1.2.5 KAT for ML-DSA-44/65/87 - PASS on device 2026-09-24, 0 mismatches. Covers keyGen
+      from seed, deterministic AND hedged sigGen (`NistKat_SetRandomFeed` supplies `rnd`), and
+      sigVer including the cases NIST expects to be rejected.
+- `[x]` T1.2.6 Known-answer check for RSA-2048 and ECDSA-P256 - RFC 6979 A.2.5 and PKCS#1 v1.5
+      in `src/kat_classic.c`
+- `[x]` T1.2.7 Known-answer check for ECDH P-256, against a shared secret computed by OpenSSL,
+      plus an off-curve peer key that must be refused (invalid-curve attack)
 
 ### WP1.3 Measurement harness (O2)
 
@@ -108,29 +175,62 @@ names, so they are namespaced at compile time by the generated rename headers in
 - `[x]` T1.3.6 Stack high-water via `k_thread_stack_space_get`
 - `[x]` T1.3.7 DWT selftest so a dead cycle counter is caught before a whole run of zeros
 - `[x]` T1.3.8 Trigger GPIO toggled around each measured op (reused by WP2 and O6)
-- `[ ]` T1.3.9 Flash and RAM footprint per scheme captured from the map file into the results
-- `[ ]` T1.3.10 Heap usage figure for the classical schemes (Mbed TLS heap is sized 98 KB)
+- `[x]` T1.3.9 Flash and RAM footprint per scheme captured from the map file into the results
+      (`footprint.csv`, written on every run)
+- `[~]` T1.3.10 Heap usage figure for the classical schemes - probe and `conf/mem-profile.conf`
+      exist and are exposed as a GUI overlay; never captured
+- `[ ]` T1.3.12 Account for wolfCrypt's memory. The 2026-09-24 run shows pqm4 using 107,895 B of
+      stack for ML-DSA-87 sign against wolfCrypt's 2,727 B - a 40x gap on the metric that decides
+      whether this fits a real device - but wolfCrypt's `heap` column reads 0 because the only heap
+      probe registered is Mbed TLS's. The RAM comparison is NOT publishable until wolfCrypt's usage
+      is visible, since the two providers are plainly not storing state in the same place.
+- `[x]` T1.3.11 Abort poll inside long rows, and the console FIFO that makes it work: without an
+      RX FIFO the UART held one byte, so a CMD sent during a multi-second row was lost and the
+      interruptible autorun did not actually work
 
 ### WP1.4 Runtime command loop
 
-The current image autoruns its benchmark at boot. A small UART command loop makes operation
-and iteration count runtime-selectable, which is what the GUI controls need and what per-op
-energy windows require.
+Done. The image serves a boot window, then either runs commands or autoruns and idles - still
+listening either way, so a host can attach to a board that booted hours ago.
 
-- `[ ]` T1.4.1 Define the protocol: `ID`, `INFO`, `RUN <op> <iters>`, `MEM`, `KAT`
-- `[ ]` T1.4.2 Implement the loop in `src/main.c`, keeping autorun as a fallback mode
-- `[ ]` T1.4.3 Make `BENCH_ITERS` a runtime parameter rather than a compile-time constant
-- `[ ]` T1.4.4 Update `DeviceController.run_capture` to drive commands instead of waiting for boot
-- `[ ]` T1.4.5 Emit explicit per-op trigger markers so WP2 can slice energy per operation
+- `[x]` T1.4.1 Protocol defined: `ID`, `INFO`, `RUN <provider> <scheme> <op> [iters]`, `MEM`,
+      `KAT`, `BYE`
+- `[x]` T1.4.2 Implemented in `src/command.c`, with autorun as the fallback mode
+- `[x]` T1.4.3 Iteration count is a runtime parameter of `RUN`
+- `[x]` T1.4.4 The host drives commands rather than waiting for boot output
+- `[x]` T1.4.5 Per-op trigger markers: a double pulse before each row, high around every call
 
 ### WP1.5 Full scheme coverage
 
 - `[x]` T1.5.1 ML-KEM-768 builds and runs
-- `[!]` T1.5.2 ML-KEM-512, ML-KEM-1024, ML-DSA-44/65/87 - blocked on the pqm4 symlink problem
-- `[~]` T1.5.3 RSA-2048 via PSA Crypto - builds, never executed on device
-- `[~]` T1.5.4 ECDSA-P256 via PSA Crypto - builds, never executed on device
-- `[ ]` T1.5.5 Confirm PSA RNG seeds correctly from the STM32 TRNG at runtime
-- `[ ]` T1.5.6 Decide and apply the symlink fix (see Decision D1)
+- `[x]` T1.5.2 ML-KEM-512, ML-KEM-1024, ML-DSA-44/65/87 - UNBLOCKED. The vendored tree resolves
+      every symlink, the generated rename headers namespace all six, and one image carries them
+      all. Built, but no row captured yet.
+- `[x]` T1.5.3 RSA-2048 via PSA Crypto - executed on device 2026-09-22
+- `[x]` T1.5.4 ECDSA-P256 via PSA Crypto - executed on device 2026-09-22
+- `[~]` T1.5.5 PSA RNG at runtime: `psa-drbg` passes its gate and measures 6,097 cycles per 32 B,
+      within 1.3% of `zephyr-csprng` (6,027) and `stm32-trng` (6,019). That closeness is the
+      finding, not a coincidence: with `CONFIG_ENTROPY_DEVICE_RANDOM_GENERATOR` +
+      `CONFIG_HARDWARE_DEVICE_CS_GENERATOR`, `sys_csrand_get()` IS the entropy driver, so those
+      three rows are ONE source under three names (`src/rng_bench.c` now says so at run time).
+      Only `wolfcrypt-drbg` (7,471) is a genuinely separate path. Still to confirm: that the PSA
+      DRBG is seeded from the STM32 TRNG rather than something weaker.
+      For O5 this matters - a QRNG study needs distinct sources to compare, so a software DRBG
+      should be put behind `sys_csrand_get` to make the comparison real.
+      NOTE: the same rows cost 5,175 / 5,130 / 5,241 in the `classic` image, ~17% less than in
+      `unified`. RNG cost is image-dependent, so only compare RNG rows within one run.
+- `[x]` T1.5.6 Symlink fix decided and applied (Decision D1, option B - the vendored tree)
+- `[x]` T1.5.7 ECDH P-256 key agreement via PSA - `keygen` and `derive`. ML-KEM's counterpart is
+      ECDH, not ECDSA, so without this the classical side of a handshake comparison had no
+      key-establishment cost at all. Gate passed on device 2026-09-23.
+- `[x]` T1.5.8 Make the classical baseline a FAIR comparison: Zephyr leaves `ECP_NIST_OPTIM` and
+      `HAVE_ASM` off on ARM and hard-codes the two curve tuning knobs at their slowest values, which
+      cost the ECC code roughly an order of magnitude. Measuring PQC against that would overstate
+      the benefit of migrating. Fixed in `conf/mbedtls.conf` + `src/mbedtls_user_config.h`; needs
+      re-measurement to quantify.
+- `[x]` T1.5.9 Keygen rows must produce a transmittable public key: PSA's ECC keygen generates only
+      the private scalar and defers the base-point multiplication to the first export, so the
+      keygen rows were measuring ~8.5 k cycles of random draw instead of a key generation.
 
 ---
 
@@ -185,7 +285,8 @@ run stays scriptable for the thesis.
 - `[x]` T3.3.3 Live device log streaming
 - `[x]` T3.3.4 Results table with export to CSV and JSON, and report generation
 - `[x]` T3.3.5 Energy controls present but disabled, labelled as requiring the PPK2
-- `[ ]` T3.3.6 Install PySide6 and verify the window actually renders and behaves
+- `[x]` T3.3.6 PySide6 installed; the GUI drove build, flash, verify and measure on hardware
+      (2026-09-24)
 - `[ ]` T3.3.7 Stream build output live instead of only on failure
 - `[ ]` T3.3.8 Persist settings between sessions
 - `[ ]` T3.3.9 Write report artifacts into the run directory rather than the working directory
@@ -241,10 +342,13 @@ a research vehicle, not a product, and the thesis has to say so plainly.
 
 ### WP5.1 Transport bring-up
 
-- `[ ]` T5.1.1 Enable Zephyr networking and the STM32 Ethernet driver on the board
-- `[ ]` T5.1.2 Static IP configuration, so runs are reproducible and free of DHCP timing noise
-- `[ ]` T5.1.3 Plain TCP echo between board and host as a spike, proving the link before any crypto
-- `[ ]` T5.1.4 Measure the bare transport round trip, so handshake figures can be reported net of it
+- `[x]` T5.1.1 Enable Zephyr networking and the STM32 Ethernet driver on the board
+- `[x]` T5.1.2 Static IP configuration, so runs are reproducible and free of DHCP timing noise
+- `[x]` T5.1.3 Plain TCP echo between board and host as a spike, proving the link before any crypto
+- `[x]` T5.1.4 Measure the bare transport round trip - captured 2026-09-22, six payload sizes.
+      64 B costs 58,692 cycles (122 us) and 4627 B costs 451,525 (941 us); the jump in spread at
+      2048 B (cv 3,000 -> 32,713 ppm) is the MTU segmentation cost, which is the part a PQC flight
+      pays and a classical one does not.
 - `[ ]` T5.1.5 Record the Flash and RAM cost of the network stack alone - it is far from free
 
 ### WP5.2 Protocol design
@@ -321,34 +425,40 @@ None of these block the thesis; each adds analytical weight if time allows.
 ## Critical path
 
 ```
-D1 symlink decision -> M4 all schemes build -> M5 full dataset -----+
-                                                    ^               |
-PySide6 install -> M3 app verified end-to-end ------+               |
-                                                    ^               v
-PPK2 purchase -> WP2 -> M6 energy dataset ----------+     M9 thesis chapters
-                                                                    ^
-D4 protocol decision -> WP5.2 spec -> WP5.3/5.4 -> M7 handshake ----+
-        ^                                             |
-T5.1.3 Ethernet spike ------------------------------->+  -> M8 handshake dataset
+[done] D1 -> M4 all schemes build -> M5 cache-ON dataset ----+
+[done] M3 app verified end-to-end -------------------------->+
+                                                             |
+cache-OFF run ---------------------------------------------->+
+T1.3.12 wolfCrypt memory ----------------------------------->+
+                                                             v
+WP2 PPK2Controller -> M6 energy dataset ----------> M9 thesis chapters
+                                                             ^
+D4 protocol decision -> WP5.2 spec -> WP5.3/5.4 -> M7 -------+
+                                                   |
+                                                   +-> M8 handshake dataset
 ```
 
-Two independent chains feed the thesis: the primitive dataset (D1 is its gate) and the secure
-channel (D4 is its gate). The symlink decision remains the single highest-value unblock, because
-it gates five of eight schemes for BOTH chains - WP5 needs working ML-DSA images just as much as
-WP5 needs ML-KEM ones.
+Two independent chains feed the thesis: the primitive dataset and the secure channel (D4 is its
+gate). D1 is settled, the Ethernet spike is done, and as of 2026-09-24 the primitive chain has
+produced its dataset - all six schemes KAT-validated and measured against a fairly configured
+classical baseline, in one reproducible run.
 
-The Ethernet spike (T5.1.3) is the cheapest way to de-risk WP5 and does not depend on anything
-else. Doing it early converts the largest unknown in the project into a known.
+So the primitive chain is no longer the critical path. What remains on it is narrow and known:
+the cache-OFF configuration, wolfCrypt's memory, and energy. **WP5 is now the critical path**, and
+it is the only work left that stands between TRL 4 and the TRL 5 the brief commits to.
 
 ## Blockers
 
 | ID | Blocker | Effect | Way out |
 |---|---|---|---|
-| B1 | pqm4 sources are unresolved git symlinks on native Windows | 5 of 8 schemes cannot build | Decision D1 |
-| B2 | PPK2 not yet owned | No energy data (O2 incomplete) | Purchase; software seam is ready |
-| B3 | PySide6 not installed | GUI cannot be verified | `pip install PySide6` |
-| B4 | Board not connected during recent sessions | Nothing can be measured | Connect ST-LINK USB |
-| B5 | Iterations fixed at build time | GUI iteration control is inert | T1.4.3 |
+| B1 | ~~pqm4 sources are unresolved git symlinks on native Windows~~ | CLEARED by the vendored tree (D1, option B) | - |
+| B2 | PPK2 owned, but `PPK2Controller` is not written | No energy data (O2 incomplete, M6 unmet) | Implement one class against `host/pqbench/power.py` |
+| B3 | ~~PySide6 not installed~~ | CLEARED - the GUI drove the 2026-09-24 runs | - |
+| B4 | ~~Board not connected~~ | CLEARED - board measured on 22 and 24 September | - |
+| B5 | ~~Iterations fixed at build time~~ | CLEARED - `RUN <provider> <scheme> <op> [iters]` (T1.4.3) | - |
+| B6 | wolfCrypt's memory is invisible to the harness | The RAM half of the provider comparison cannot be published | T1.3.12 |
+
+Only B2 and B6 are live. Both are small, and neither blocks WP5.
 
 ## Open decisions
 
@@ -366,7 +476,8 @@ else. Doing it early converts the largest unknown in the project into a known.
 | Risk | Impact | Mitigation |
 |---|---|---|
 | Numbers taken from a wrongly flashed image | Plausible but wrong thesis results | Already mitigated: image identity is verified from the boot banner |
-| Classical baselines have never executed | O3 could collapse late | Run them early; verify PSA RNG seeding (T1.5.5) |
+| Classical baselines measured against an unfairly slow Mbed TLS | O3 would overstate the benefit of migrating, and "PQC beats ECDSA" is the first claim a reviewer checks | Fixed in T1.5.8; re-measure and discard the pre-2026-09-23 classical rows |
+| pqm4 is hand-written Cortex-M assembly, Mbed TLS is generic C at `-Os` | The comparison flatters PQC for a reason that has nothing to do with the algorithms | State it explicitly in the methodology, or level the optimisation settings |
 | ML-DSA signing has a wide latency tail | A single mean would misrepresent it | Percentiles, CV and the distribution figure are already captured |
 | Single board, single silicon revision | Limits generality | State it in threats to validity; record silicon revision per row |
 | Losing raw data | Unreproducible results | Every run writes provenance, logs and archived config |
@@ -401,9 +512,26 @@ The channel counts as complete only when all of these hold:
 
 ## Next actions
 
-1. Connect the board and push one ML-KEM-768 run through the GUI end to end (closes M3, B3, B4).
-2. Resolve D1 and get all eight schemes building (unblocks M4, and both critical-path chains).
-3. Execute the classical baselines on device for the first time (de-risks O3, T1.5.5).
-4. Run the Ethernet spike, T5.1.3: a plain TCP echo between board and host, no crypto. It is
-   cheap, depends on nothing, and turns the biggest remaining unknown in the project into a
-   known quantity.
+1. **Run the cache-OFF configuration** to finish M5. Cache-off is what compares with the
+   Cortex-M4 literature, and the methodology asks for both. Same run, tick Caches OFF.
+2. **Make wolfCrypt's memory visible** (T1.3.12) before any RAM figure goes in a chapter.
+3. **Implement `PPK2Controller`** (WP2). This is the last piece of O2 and the only thing keeping
+   M6 open. Doing it BEFORE re-running the matrix avoids running the whole matrix twice, since
+   energy is captured per measured window alongside the cycles.
+4. Capture the classical heap figure with `conf/mem-profile.conf` (T1.3.10).
+5. Settle O4's scope against the thesis brief: the brief promises DTLS 1.3 + MQTT against a
+   Mosquitto broker on a Raspberry Pi, while D4 commits to a bespoke TLS-1.3-shaped handshake over
+   TCP with DTLS/MQTT demoted to extrapolation (T5.6.5). The October-February window is sized for
+   one of those, not both, and the TRL 5 claim rests on whichever is chosen.
+6. Then WP5. It is the whole October-February window and the only path from TRL 4 to TRL 5.
+
+### Where this sits against the thesis timetable
+
+The brief's summer window (July-September 2026) asked for cycles, RAM, Flash, energy and the
+RSA/ECC comparison. Four of those five exist as of 2026-09-24; **energy is the one that does
+not**, and it is the only reason the window does not close cleanly. Energy does not block WP5, so
+it becomes a debt rather than a blocker - but the debt compounds, because repaying it means
+running the matrix again.
+
+Position: **TRL 4** - component validated in a laboratory environment, on the target silicon,
+against official NIST vectors. TRL 5 needs the integrated chain, i.e. WP5.

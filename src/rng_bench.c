@@ -117,6 +117,23 @@ static int RngBench_Run(const BenchProvider_Request_t *const request)
 
    Bench_SetProvider(RNG_BENCH_PROVIDER_NAME);
 
+#if defined(CONFIG_ENTROPY_DEVICE_RANDOM_GENERATOR) && defined(CONFIG_HARDWARE_DEVICE_CS_GENERATOR)
+   /* Two labels, one source. With these two symbols set, Zephyr implements
+	 * sys_csrand_get() by calling the entropy driver directly - there is no
+	 * software DRBG in between - so `zephyr-csprng` and `stm32-trng` measure
+	 * the SAME code path and their rows are expected to agree to within noise.
+	 *
+	 * Said out loud because two rows that look independent and are not would
+	 * otherwise read as a comparison of entropy sources (thesis objective O5)
+	 * when they are one source measured twice. To make them genuinely
+	 * different, put a DRBG behind sys_csrand_get - that is also the more
+	 * typical IoT arrangement, with the TRNG reseeding a deterministic
+	 * generator rather than being drawn from directly. */
+   printk("# note: CONFIG_ENTROPY_DEVICE_RANDOM_GENERATOR + "
+          "CONFIG_HARDWARE_DEVICE_CS_GENERATOR - zephyr-csprng IS the entropy "
+          "device, so it and stm32-trng are one source, not two\n");
+#endif
+
    for (index = 0U; index < ARRAY_SIZE(rng_bench_sources); index++) {
       const RngBench_Source_t *const source = &rng_bench_sources[index];
       void *context = NULL;

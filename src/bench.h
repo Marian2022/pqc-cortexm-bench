@@ -133,13 +133,18 @@ typedef struct {
 void Bench_SetProvider(const char *const provider_name);
 
 /*
- * Register a poll the harness calls BETWEEN rows (never inside a measured
- * window). Returning true means a host has asked for command mode: the harness
- * latches that as an abort, measures nothing further, and every provider loop
- * unwinds so the command loop can take over.
+ * Register a poll the harness calls between rows AND, rate-limited, between
+ * the iterations of a long row - never inside a measured window. Returning
+ * true means a host has asked for command mode: the harness latches that as an
+ * abort, measures nothing further, and every provider loop unwinds so the
+ * command loop can take over.
  *
  * This is what makes the boot window unimportant - a host can interrupt a
- * running autorun instead of waiting minutes for it to finish. NULL disables it.
+ * running autorun instead of waiting minutes for it to finish. Polling inside
+ * a row as well matters because the UART has no receive buffer: bytes arriving
+ * while a timed call runs are lost, so a row that takes tens of seconds would
+ * otherwise leave the board deaf for that whole time. A row interrupted
+ * part-way is abandoned, not printed. NULL disables it.
  */
 void Bench_SetInterruptPoll(bool (*poll_function)(void));
 
@@ -194,8 +199,9 @@ Bench_Status_t Bench_RegisterHeapProbe(const Bench_HeapProbe_t *const probe);
  * therefore the perturbation-free figure.
  *
  * Returns OK, INVALID_ARGUMENT (nothing measured, `stats` untouched),
- * OPERATION_FAILED, or NAME_TRUNCATED (measured, but a label was cut).
- * Not reentrant, not ISR-safe - the sample buffer is module-static.
+ * ABORTED (a host asked for command mode before or during the row; nothing is
+ * reported), OPERATION_FAILED, or NAME_TRUNCATED (measured, but a label was
+ * cut). Not reentrant, not ISR-safe - the sample buffer is module-static.
  */
 Bench_Status_t Bench_MeasureOperation(const Bench_Operation_t *const operation, uint32_t iteration_count,
                                       Bench_Stats_t *const stats);

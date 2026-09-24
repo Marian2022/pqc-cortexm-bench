@@ -287,14 +287,34 @@ class MeasurePage(Page):
             variants.append("off")
         return variants
 
+    @staticmethod
+    def _firmware_default_text(cells: list) -> str:
+        """What "Default" actually means for the cells that are selected.
+
+        It is not one number: the transport rows default to fewer iterations
+        because each sample is a whole network round trip, and RSA keygen to
+        one. Quoting a single figure here misreported both.
+        """
+        counts: dict = {}
+        for provider, scheme, op in cells:
+            counts.setdefault(catalog.default_iterations(provider, scheme, op), 0)
+            counts[catalog.default_iterations(provider, scheme, op)] += 1
+        if not counts:
+            return "the firmware's default iterations"
+        if len(counts) == 1:
+            return f"the firmware default ({next(iter(counts))} iterations each)"
+        spread = ", ".join(f"{count} cell(s) x {iterations}"
+                           for iterations, count in sorted(counts.items()))
+        return f"the firmware's defaults ({spread})"
+
     def _update_summary(self) -> None:
         image = self._image()
         cells = self._selected_cells()
         commands = plan_commands(image, cells, self._iterations_value())
         variants = self._variants()
         iterations = self._iterations_value()
-        iteration_text = ("the firmware's default iterations (100; RSA keygen 1)"
-                          if iterations == 0 else f"{iterations} iterations each")
+        iteration_text = (self._firmware_default_text(cells) if iterations == 0
+                          else f"{iterations} iterations each")
         parts = [f"<b>{len(cells)}</b> cell(s) in <b>{len(commands)}</b> board command(s), "
                  f"{iteration_text}"]
         if self.repeats.value() > 1:

@@ -84,7 +84,11 @@ Getting Started there instead). Into an activated venv:
 
 - This repo's host tooling, which includes `west`: `pip install -r requirements.txt`.
 - The PQC Bench app: `pip install -r host/requirements.txt`.
-- CMake + Ninja: `pip install cmake ninja` (or system installs).
+- CMake + Ninja: `pip install cmake ninja` (or system installs). Neither is a Python dependency
+  of Zephyr - they are host build tools, so they appear in **no** requirements file and nothing
+  installs them for you. Missing Ninja fails late and obscurely: CMake configures all the way
+  through devicetree and Kconfig, then stops with `CMAKE_MAKE_PROGRAM is not set`.
+  `python host/pq_bench.py doctor` reports both.
 - Zephyr SDK **1.0.1** (matches `SDK_VERSION` in the pulled `zephyr/`, the topdir's) - installed in
   step 4 below.
 - A flash tool for the on-board ST-Link: the Zephyr SDK bundles **OpenOCD** (what these docs use).
@@ -196,7 +200,7 @@ the host app only looks for build directories under the repo. From the topdir th
 
 ```powershell
 # Board bring-up smoke test - flash this FIRST on a fresh board.
-west build -b nucleo_h753zi . -p always -- -DIMAGE=ledtest
+west build -b nucleo_h753zi . -d build/ledtest -p always -- -DIMAGE=ledtest
 
 # The measurement image.
 west build -b nucleo_h753zi . -d build/unified -p always -- -DIMAGE=unified

@@ -76,6 +76,12 @@ PROVIDER_LABELS = {
 KEM_SCHEMES: list = []
 SIGN_SCHEMES: list = []
 CLASSIC_SCHEMES = ["rsa-2048", "ecdsa-p256"]
+# Classical key ESTABLISHMENT, kept separate from the signature schemes above.
+# ML-KEM's counterpart is ECDH, not ECDSA: one agrees a secret, the other
+# authenticates. The split matters because the signature figures and tables
+# select on CLASSIC_SCHEMES - an agreement scheme listed there would appear in
+# them with every sign/verify cell permanently empty.
+CLASSIC_KEX_SCHEMES = ["ecdh-p256"]
 # Emitted by src/net_bench.c, one per payload size it exchanges.
 TRANSPORT_PAYLOAD_BYTES = [64, 1024, 1440, 2048, 4627, 4736]
 TRANSPORT_SCHEMES = [f"tcp-echo-{n}" for n in TRANSPORT_PAYLOAD_BYTES]
@@ -91,10 +97,13 @@ ALL_SCHEMES: list = []
 KEM_OPS = ["keygen", "encap", "decap", "decap-reject"]
 SIGN_OPS = ["keygen", "sign", "verify", "verify-reject"]
 CLASSIC_OPS = ["keygen", "sign", "verify", "verify-reject", "sign-msg", "verify-msg"]
+# ECDH has no signing interface: an ephemeral key, then one shared-secret
+# derivation. `derive` is the classical analogue of ML-KEM encap/decap.
+CLASSIC_KEX_OPS = ["keygen", "derive"]
 RNG_OPS = ["gen32"]
 TRANSPORT_OPS = ["roundtrip"]
 ALL_OPS = ["keygen", "encap", "decap", "decap-reject", "sign", "verify",
-           "verify-reject", "sign-msg", "verify-msg", "gen32", "roundtrip"]
+           "verify-reject", "sign-msg", "verify-msg", "derive", "gen32", "roundtrip"]
 
 # Which RNG source each provider draws from, and how many 32-byte-equivalent
 # draws each operation makes (FIPS 203: keygen d||z = 64 B, encaps m = 32 B;
@@ -113,6 +122,29 @@ RNG_DRAWS_OF_32_BYTES = {
 }
 
 
+# What the FIRMWARE falls back to when a RUN command carries no iteration
+# count. Mirrors the constants in src/, which are not all the same:
+#   CONFIG_PQC_BENCH_ITERATIONS             the general default
+#   NET_BENCH_DEFAULT_ITERATION_COUNT       fewer - each sample is a full
+#                                           network round trip
+#   BASELINE_RSA_KEYGEN_DEFAULT_ITERATIONS  one - a prime search takes seconds
+#                                           and its spread is enormous
+# Kept here so the app can state what a run will actually do instead of
+# quoting one number that is wrong for two of the providers.
+DEFAULT_ITERATIONS = 100
+TRANSPORT_DEFAULT_ITERATIONS = 50
+RSA_KEYGEN_DEFAULT_ITERATIONS = 1
+
+
+def default_iterations(provider: str, scheme: str, op: str) -> int:
+    """The firmware's own default for one cell, when none is requested."""
+    if provider == PROVIDER_TRANSPORT:
+        return TRANSPORT_DEFAULT_ITERATIONS
+    if scheme == "rsa-2048" and op == "keygen":
+        return RSA_KEYGEN_DEFAULT_ITERATIONS
+    return DEFAULT_ITERATIONS
+
+
 def kind(scheme: str) -> str:
     if scheme in KEM_SCHEMES:
         return "kem"
@@ -120,6 +152,8 @@ def kind(scheme: str) -> str:
         return "sign"
     if scheme in CLASSIC_SCHEMES:
         return "classic"
+    if scheme in CLASSIC_KEX_SCHEMES:
+        return "classic-kex"
     if scheme in TRANSPORT_SCHEMES:
         return "transport"
     if scheme in RNG_SCHEMES:
@@ -130,6 +164,7 @@ def kind(scheme: str) -> str:
 def ops_for(scheme: str) -> list:
     return list({
         "kem": KEM_OPS, "sign": SIGN_OPS, "classic": CLASSIC_OPS,
+        "classic-kex": CLASSIC_KEX_OPS,
         "transport": TRANSPORT_OPS, "rng": RNG_OPS,
     }.get(kind(scheme), []))
 
@@ -161,7 +196,7 @@ def provider_schemes(image: str) -> dict:
     if "wolf" in features:
         out[PROVIDER_WOLFCRYPT] = KEM_SCHEMES + SIGN_SCHEMES
     if "classic" in features:
-        out[PROVIDER_MBEDTLS] = list(CLASSIC_SCHEMES)
+        out[PROVIDER_MBEDTLS] = CLASSIC_SCHEMES + CLASSIC_KEX_SCHEMES
     if features & {"pqm4", "wolf", "classic"}:
         rng = [RNG_SCHEME_CSPRNG, RNG_SCHEME_TRNG]
         if "wolf" in features:
@@ -189,6 +224,10 @@ def cells_for_image(image: str) -> list:
 _CLASSIC_SIZES = {
     "rsa-2048": dict(pk=256, sk=256, ct_or_sig=256),
     "ecdsa-p256": dict(pk=64, sk=32, ct_or_sig=64),
+    # ECDH: what crosses the wire is the ephemeral public point (64 B of raw
+    # X||Y), which is the slot a KEM ciphertext occupies - so ct_or_sig is the
+    # public key, not the 32-byte shared secret, which is never transmitted.
+    "ecdh-p256": dict(pk=64, sk=32, ct_or_sig=64),
 }
 
 SIZES: dict = {}
@@ -209,7 +248,7 @@ def reload() -> None:
     level = lambda s: int(s.rsplit("-", 1)[1])
     KEM_SCHEMES = sorted(sizes_doc["kem"], key=level)
     SIGN_SCHEMES = sorted(sizes_doc["sign"], key=level)
-    ALL_SCHEMES = KEM_SCHEMES + SIGN_SCHEMES + CLASSIC_SCHEMES
+    ALL_SCHEMES = KEM_SCHEMES + SIGN_SCHEMES + CLASSIC_SCHEMES + CLASSIC_KEX_SCHEMES
 
     SIZES.clear()
     SIZES.update({s: dict(pk=z["pk"], sk=z["sk"], ct_or_sig=z["ct"])

@@ -13,6 +13,12 @@
  *              and each known signature must verify, with a one-bit tamper
  *              rejected.
  *
+ *              ECDH P-256 is checked too, against a shared secret OpenSSL
+ *              computed for the same two fixed scalars. That is deliberately
+ *              stronger than the round-trip gate the benchmark images run: a
+ *              gate only shows the two ends agree with each other, which a
+ *              uniformly broken implementation also manages.
+ *
  *              The benchmarks measure randomized ECDSA (PSA_ALG_ECDSA); the KAT
  *              uses the deterministic variant only because a randomized
  *              signature has no fixed answer. Verification is identical for
@@ -41,6 +47,9 @@
 
 #define KAT_CLASSIC_SIGNATURE_BUFFER_BYTES 256U
 #define KAT_CLASSIC_TAMPER_MASK            0x01U
+
+#define KAT_CLASSIC_ECDH_SCHEME_NAME "ecdh-p256"
+#define KAT_CLASSIC_ECDH_KEY_BITS    256U
 
 /************************ Types ***********************************************/
 
@@ -100,9 +109,13 @@ static const KatClassic_Vector_t kat_classic_vectors[] = {
 
 static uint8_t kat_classic_signature_buffer[KAT_CLASSIC_SIGNATURE_BUFFER_BYTES];
 
+static uint8_t kat_classic_shared_secret_buffer[sizeof(kat_ecdh_p256_shared_secret)];
+static uint8_t kat_classic_peer_key_buffer[sizeof(kat_ecdh_p256_peer_public_key)];
+
 /************************ Private Function Declarations ***********************/
 
 static int KatClassic_RunVector(const KatClassic_Vector_t *const vector);
+static int KatClassic_RunAgreement(void);
 static psa_status_t KatClassic_ImportKey(const KatClassic_Vector_t *const vector, bool is_key_pair,
                                          psa_key_id_t *const key_id);
 static int KatClassic_Report(const char *const scheme_name, const char *const check_name, bool is_passed,
@@ -125,6 +138,7 @@ int KatClassic_Run(void)
    for (index = 0U; index < ARRAY_SIZE(kat_classic_vectors); index++) {
       failures += KatClassic_RunVector(&kat_classic_vectors[index]);
    }
+   failures += KatClassic_RunAgreement();
    return failures;
 }
 
@@ -182,6 +196,71 @@ static int KatClassic_RunVector(const KatClassic_Vector_t *const vector)
    }
 
    printk("KAT %s (%s) failures=%d\n", (failures == 0) ? "PASS" : "FAIL", vector->scheme_name, failures);
+   return failures;
+}
+
+/**
+ * @brief Known-answer test for ECDH P-256 key agreement.
+ *
+ * ECDH does not fit the vector table above: there is no signature to reproduce
+ * and none to tamper with. It gets its own function rather than a set of
+ * unused fields.
+ *
+ * This is the check the board's own agreement gate cannot make. That gate has
+ * both ends derive a secret and compares them, which an implementation that is
+ * uniformly wrong would pass just as happily. Here the expected secret came
+ * from OpenSSL (tools/gen_classic_kat.py), so what is tested is agreement with
+ * an INDEPENDENT implementation - the same standard the pqm4 schemes are held
+ * to by the NIST ACVP vectors.
+ *
+ * @return Number of failed checks.
+ *
+ * @post No PSA key slot is left occupied.
+ */
+static int KatClassic_RunAgreement(void)
+{
+   psa_key_attributes_t attributes = PSA_KEY_ATTRIBUTES_INIT;
+   psa_key_id_t key_id = PSA_KEY_ID_NULL;
+   size_t shared_secret_length = 0U;
+   psa_status_t psa_status;
+   int failures = 0;
+
+   psa_set_key_type(&attributes, PSA_KEY_TYPE_ECC_KEY_PAIR(PSA_ECC_FAMILY_SECP_R1));
+   psa_set_key_bits(&attributes, KAT_CLASSIC_ECDH_KEY_BITS);
+   psa_set_key_usage_flags(&attributes, PSA_KEY_USAGE_DERIVE);
+   psa_set_key_algorithm(&attributes, PSA_ALG_ECDH);
+
+   psa_status = psa_import_key(&attributes, kat_ecdh_p256_private_key, sizeof(kat_ecdh_p256_private_key), &key_id);
+   if (psa_status == PSA_SUCCESS) {
+      psa_status = psa_raw_key_agreement(PSA_ALG_ECDH, key_id, kat_ecdh_p256_peer_public_key,
+                                         sizeof(kat_ecdh_p256_peer_public_key), kat_classic_shared_secret_buffer,
+                                         sizeof(kat_classic_shared_secret_buffer), &shared_secret_length);
+   }
+   failures += KatClassic_Report(
+         KAT_CLASSIC_ECDH_SCHEME_NAME, "shared secret matches known answer",
+         (psa_status == PSA_SUCCESS) && (shared_secret_length == sizeof(kat_ecdh_p256_shared_secret)) &&
+               (memcmp(kat_classic_shared_secret_buffer, kat_ecdh_p256_shared_secret,
+                       sizeof(kat_ecdh_p256_shared_secret)) == 0),
+         psa_status);
+
+   /* Negative case: a peer point that is no longer on the curve must be
+	 * refused, not quietly used. Accepting one is the invalid-curve attack,
+	 * and it leaks the private scalar. Flipping a bit of X is enough to leave
+	 * the curve. Any non-success status counts as a correct refusal; which
+	 * one PSA picks is an implementation detail. */
+   if (key_id != PSA_KEY_ID_NULL) {
+      (void)memcpy(kat_classic_peer_key_buffer, kat_ecdh_p256_peer_public_key,
+                   sizeof(kat_ecdh_p256_peer_public_key));
+      kat_classic_peer_key_buffer[1] ^= KAT_CLASSIC_TAMPER_MASK;
+      psa_status = psa_raw_key_agreement(PSA_ALG_ECDH, key_id, kat_classic_peer_key_buffer,
+                                         sizeof(kat_classic_peer_key_buffer), kat_classic_shared_secret_buffer,
+                                         sizeof(kat_classic_shared_secret_buffer), &shared_secret_length);
+      failures += KatClassic_Report(KAT_CLASSIC_ECDH_SCHEME_NAME, "reject off-curve peer key",
+                                    psa_status != PSA_SUCCESS, psa_status);
+      (void)psa_destroy_key(key_id);
+   }
+
+   printk("KAT %s (%s) failures=%d\n", (failures == 0) ? "PASS" : "FAIL", KAT_CLASSIC_ECDH_SCHEME_NAME, failures);
    return failures;
 }
 

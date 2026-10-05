@@ -1,0 +1,66 @@
+// 07 - One measurement run on the host: TestRunner.run() in host/pqbench/runner.py.
+// Render: python docs/architecture/render.py
+digraph measure_run {
+    graph [fontname="Helvetica", fontsize=12, rankdir=TB,
+           bgcolor="white", pad=0.3, nodesep=0.4, ranksep=0.35, newrank=true,
+           label=<<B>Host measurement run - TestRunner.run(plan)</B>>, labelloc=t];
+    node  [fontname="Helvetica", fontsize=10, shape=box,
+           style="rounded,filled", penwidth=1.2, margin="0.12,0.05",
+           fillcolor="#F3ECFA", color="#7B4BA8"];
+    edge  [fontname="Helvetica", fontsize=9, color="#555555",
+           arrowsize=0.7];
+
+    start [label=<<B>RunPlan</B><BR/><FONT POINT-SIZE="9">image, selected cells, iterations,<BR/>repeats, cache variants, build / flash</FONT>>,
+           shape=box, style=filled, fillcolor="#7B4BA8", fontcolor="white", color="#7B4BA8"];
+    plan [label=<<B>plan_commands()</B><BR/><FONT POINT-SIZE="9">collapse the selection into the fewest RUN lines<BR/>whole provider -&gt; RUN pqm4 * *   (70 cells ~ 5 commands)</FONT>>];
+    prov0 [label=<create results/&lt;stamp&gt;/, write provenance.json<BR/><FONT POINT-SIZE="9">west / git state, toolchain, planned commands</FONT>>];
+
+    subgraph cluster_variant {
+        label=<<B>for each cache variant</B>  (on, off)>; labeljust=l;
+        style="rounded,filled"; fillcolor="#FBF9FD"; color="#7B4BA8"; penwidth=1.6;
+
+        build [label=<<B>device.build</B>  -p always<BR/><FONT POINT-SIZE="9">build-cache&lt;v&gt;.log</FONT>>];
+        fp [label=<footprint.parse_map(zephyr.map) -&gt; footprint.csv<BR/>archive .config and .map into the run>];
+        open [label=<<B>BoardSession.open</B><BR/><FONT POINT-SIZE="9">transcript &lt;image&gt;-cache&lt;v&gt;.log</FONT>>];
+        flash [label=<<B>device.flash</B><BR/><FONT POINT-SIZE="9">board resets</FONT>>];
+        enter [label=<<B>enter_command_mode</B><BR/><FONT POINT-SIZE="9">keep sending CMD until OK<BR/>(boot window, row boundary, or idle)</FONT>>];
+        ident [label=<<B>ID</B> -&gt; image, git, dirty, compiler>];
+        same [label="image ==\nplan.image?", shape=diamond, style=filled, fillcolor="#FFFBE6",
+              color="#B59B2F", margin="0.02,0.02"];
+        idErr [label=<<B>IdentityError</B><BR/><FONT POINT-SIZE="9">refuse to measure a stale image</FONT>>,
+               fillcolor="#FBE4E4", color="#B53A3A"];
+        info [label=<<B>INFO</B> -&gt; banner lines + CSV header<BR/><FONT POINT-SIZE="9">stored in provenance</FONT>>];
+
+        subgraph cluster_loop {
+            label=<<B>for each repeat, for each command</B>>; labeljust=l;
+            style="rounded,filled"; fillcolor="#FFFFFF"; color="#2F6DB5";
+            node [fillcolor="#E8F1FB", color="#2F6DB5"];
+
+            pstart [label=<power.start()>];
+            cmd [label=<<B>session.command(RUN ...)</B><BR/><FONT POINT-SIZE="9">stream lines until OK / ERR</FONT>>, penwidth=1.8];
+            pstop [label=<power.stop() -&gt; energy sample>];
+            rows [label=<<B>parse_rows</B><BR/><FONT POINT-SIZE="9">tag variant + repeat, attach energy</FONT>>];
+            write [label=<<B>write outputs now</B><BR/><FONT POINT-SIZE="9">primitives.csv / .json</FONT>>,
+                   shape=note, style=filled, fillcolor="#FFFBE6", color="#B59B2F"];
+        }
+        bye [label=<<B>BYE</B>, close session>];
+    }
+
+    errs [label=<<B>DeviceFault / CaptureTimeout / Stop</B><BR/><FONT POINT-SIZE="9">keep partial rows, record problem,<BR/>continue with the next variant</FONT>>,
+          fillcolor="#FBE4E4", color="#B53A3A"];
+    finish [label=<<B>finish</B><BR/><FONT POINT-SIZE="9">provenance.json, problems.txt<BR/>optional: report.md, tables/, figures/</FONT>>,
+            shape=box, style=filled, fillcolor="#7B4BA8", fontcolor="white", color="#7B4BA8"];
+
+    start -> plan -> prov0 -> build;
+    build -> fp -> open -> flash -> enter -> ident -> same;
+    same -> idErr [label="no"];
+    same -> info  [label="yes"];
+    info -> pstart -> cmd -> pstop -> rows -> write;
+    write -> pstart [label="next", style=dashed, constraint=false];
+    write -> bye;
+    bye -> build [label="next variant", style=dashed, constraint=false];
+    bye -> finish;
+    cmd -> errs [style=dotted, color="#B53A3A"];
+    errs -> finish [style=dotted, color="#B53A3A", label="after the\nlast variant", fontcolor="#B53A3A"];
+    idErr -> errs [style=dotted, color="#B53A3A"];
+}

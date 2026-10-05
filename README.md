@@ -53,6 +53,27 @@ topdir.
   .venv/                  <- the Python virtualenv
 ```
 
+### Architecture at a glance
+
+**System context.** The host drives the board over three links: SWD to flash, the ST-LINK
+virtual COM port for commands and CSV results, and Ethernet for the transport rows. PC8
+brackets every measured call, as the trigger for external energy capture.
+
+![System context](docs/architecture/01-system-context.svg)
+
+**Firmware layers.** One code path for every image. `main.c` and the UART command loop drive
+providers through a single interface (`BenchProvider_t`). Every provider measures through the
+same harness (`bench.c`), so pqm4, wolfCrypt and Mbed TLS rows are directly comparable. The
+six pqm4 schemes coexist in one image through generated rename headers and a run-time registry.
+
+![Firmware layers](docs/architecture/02-firmware-layers.svg)
+
+The full set of seven views, including the build pipeline, the boot/command state machine,
+what one `RUN` does down to a single timed call, and the host engine, is in
+[`docs/architecture.md`](docs/architecture.md). The diagrams are Graphviz sources in
+[`docs/architecture/`](docs/architecture/); regenerate the SVGs with
+`python docs/architecture/render.py`.
+
 T2 is what keeps the "never edit upstream" rule structural rather than a matter of discipline: the
 pulled trees are not inside this repo at all, so no `.gitignore` entry stands between them and a
 stray `git add -A`. Nothing above `pqc-cortexm-bench/` is version-controlled.

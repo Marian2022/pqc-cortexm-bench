@@ -1,0 +1,57 @@
+// 04 - Runtime behaviour of main() + Command_Run() (src/main.c, src/command.c).
+// Render: python docs/architecture/render.py
+digraph runtime_state_machine {
+    graph [fontname="Helvetica", fontsize=12, rankdir=TB,
+           bgcolor="white", pad=0.3, nodesep=0.5, ranksep=0.5, newrank=true,
+           label=<<B>Firmware runtime - boot, autorun and command mode</B>>, labelloc=t];
+    node  [fontname="Helvetica", fontsize=11, shape=box,
+           style="rounded,filled", penwidth=1.2, margin="0.14,0.07",
+           fillcolor="#E8F1FB", color="#2F6DB5"];
+    edge  [fontname="Helvetica", fontsize=9, color="#555555",
+           arrowsize=0.7];
+
+    reset [label="", shape=circle, width=0.22, style=filled, fillcolor="#333333", color="#333333"];
+
+    boot [label=<<B>BOOT</B>  <FONT POINT-SIZE="9">main()</FONT><BR/><FONT POINT-SIZE="9">=== pqc-cortexm-bench | image=&lt;name&gt; ===<BR/>Bench_Initialize, board / protocol banner<BR/>Bench_VerifyCycleCounter, NetBench_Prepare<BR/>Bench_PrintCsvHeader</FONT>>];
+
+    leds [label=<<B>LED SHOW</B><BR/><FONT POINT-SIZE="9">ledtest image only, loops until reset</FONT>>,
+          fillcolor="#F2F2F2", color="#7A7A7A", style="rounded,filled,dashed"];
+
+    nowin [label=<Command window<BR/>disabled?<BR/><FONT POINT-SIZE="9">WAIT_MS == 0 or<BR/>console not ready</FONT>>,
+           shape=diamond, style=filled, fillcolor="#FFFBE6", color="#B59B2F", margin="0.02,0.02"];
+
+    once [label=<<B>AUTORUN ONCE</B><BR/><FONT POINT-SIZE="9">App_RunAll(0), print === done ===,<BR/>main() returns</FONT>>,
+          fillcolor="#F2F2F2", color="#7A7A7A"];
+
+    window [label=<<B>BOOT WINDOW</B><BR/><FONT POINT-SIZE="9"># ready: send CMD within PQC_COMMAND_WAIT_MS<BR/>(default 8000 ms); other lines are ignored</FONT>>];
+
+    autorun [label=<<B>AUTORUN</B><BR/><FONT POINT-SIZE="9">App_RunAll(0): every provider, every cell<BR/>pqm4 -&gt; wolfcrypt -&gt; mbedtls -&gt; rng -&gt; transport<BR/>(kat image: the known-answer tests instead)<BR/>harness polls UART for CMD between rows</FONT>>,
+             fillcolor="#D6E6F8", penwidth=1.8];
+
+    serve [label=<<B>COMMAND MODE</B>  <FONT POINT-SIZE="9">Command_Serve()</FONT><BR/><FONT POINT-SIZE="9">prints OK, then one line per command:<BR/>ID | INFO | MEM | RUN p s o [n] | ALL [n] | KAT<BR/>each reply ends with OK [rows=n] or ERR code text</FONT>>,
+           fillcolor="#2F6DB5", fontcolor="white", color="#1F4F87", penwidth=1.8];
+
+    idle [label=<<B>IDLE</B><BR/><FONT POINT-SIZE="9">=== done ===<BR/># idle: send CMD for command mode<BR/>blocks in Command_ReadLine, measures nothing</FONT>>];
+
+    fault [label=<<B>FAULT</B><BR/><FONT POINT-SIZE="9">=== FAULT reason=N ===<BR/>host aborts capture at once</FONT>>,
+           fillcolor="#FBE4E4", color="#B53A3A"];
+
+    reset -> boot;
+    boot -> leds    [label="PQC_FEATURE_LEDS", style=dashed];
+    boot -> nowin;
+    nowin -> once   [label="yes"];
+    nowin -> window [label="no"];
+    window -> serve   [label="CMD received", color="#2F6DB5", fontcolor="#2F6DB5", penwidth=1.4];
+    window -> autorun [label="timeout"];
+    autorun -> serve  [label="CMD seen between rows\n# autorun interrupted\n(Bench abort latch)",
+                       color="#2F6DB5", fontcolor="#2F6DB5", penwidth=1.4];
+    autorun -> idle   [label="finished"];
+    serve -> idle     [label="BYE / QUIT"];
+    idle -> serve     [label="CMD", color="#2F6DB5", fontcolor="#2F6DB5", penwidth=1.4];
+    serve -> serve    [label="RUN, ALL, ... then\nOK / ERR", color="#1F4F87"];
+
+    {autorun serve} -> fault [style=dotted, color="#B53A3A", arrowhead=vee, label="any CPU fault"];
+
+    { rank=same; once; window; }
+    { rank=same; autorun; }
+}

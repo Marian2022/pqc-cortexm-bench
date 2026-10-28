@@ -52,7 +52,7 @@ endif()
 
 # Every feature is defined as 0 or 1 for C (-Wundef catches typos) and as a
 # PQC_FEATURE_<X> CMake boolean for this file and the glue module.
-set(PQC_ALL_FEATURES pqm4 wolf classic net kat leds)
+set(PQC_ALL_FEATURES pqm4 wolf classic net kat leds handshake)
 foreach(_feature ${PQC_ALL_FEATURES})
   string(TOUPPER ${_feature} _upper)
   set(PQC_FEATURE_${_upper} OFF)
@@ -124,6 +124,21 @@ if(PQC_FEATURE_WOLF)
       "${PQC_TOPDIR}/wolfssl")
   endif()
   message(STATUS "pqc wolfssl: ${PQC_WOLFSSL_DIR}")
+endif()
+
+# src/handshake.c links the pqm4 registry directly (ML-KEM/ML-DSA) and needs
+# the TCP transport - both are other features' sources, not this one's own,
+# so a missing one is a link error with no obvious cause unless caught here.
+if(PQC_FEATURE_HANDSHAKE AND NOT PQC_FEATURE_PQM4)
+  message(FATAL_ERROR
+    "IMAGE=${IMAGE} carries 'handshake' without 'pqm4': the handshake client "
+    "calls into the pqm4 registry (ML-KEM/ML-DSA) directly. Add 'pqm4' to "
+    "this image's features in images.json.")
+endif()
+if(PQC_FEATURE_HANDSHAKE AND NOT PQC_FEATURE_NET)
+  message(FATAL_ERROR
+    "IMAGE=${IMAGE} carries 'handshake' without 'net': the handshake client "
+    "needs the TCP transport. Add 'net' to this image's features in images.json.")
 endif()
 
 # ---------------------------------------------------------------------------

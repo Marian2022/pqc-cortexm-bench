@@ -5,7 +5,8 @@ firewall rules, installed tools. This file records every such change, why it
 was made, and how to undo it, so the bench can be rebuilt on another machine
 and left clean afterwards. It feeds the reproducibility appendix (WBS T4.3.1).
 
-Host: Windows 10 Pro, the development PC.
+Host: the development PC - Windows 10 Pro when this was first set up, Windows 11
+Pro since an in-place upgrade on 2026-10-21 (see change 5).
 Board: NUCLEO-H753ZI, connected by a direct Ethernet cable.
 First applied: 2026-08-24.
 
@@ -17,9 +18,11 @@ traffic from every measurement. Transport round-trip figures from this link are
 subtracted from later handshake latency (WBS T5.1.4), so their stability
 matters more than the convenience of plugging into the existing network.
 
-The PC keeps its normal connectivity: the LAN is a different adapter
-("Ethernet 2", DHCP) and Wi-Fi is untouched. Only the otherwise-unused
-"Ethernet" adapter is repurposed.
+The PC keeps its normal connectivity: when this was set up the LAN was a
+different adapter ("Ethernet 2", DHCP) and Wi-Fi was untouched. Only the
+otherwise-unused "Ethernet" adapter is repurposed. As of 2026-10-21 Windows
+lists a single wired adapter ("Ethernet", Realtek PCIe GbE) and the PC's own
+connectivity is Wi-Fi.
 
 ## Changes applied to the host
 
@@ -29,6 +32,16 @@ The PC keeps its normal connectivity: the LAN is a different adapter
 | 2 | "Ethernet" adapter: static 192.168.1.100 | Same subnet as the board's static address |
 | 3 | Firewall: inbound TCP 5001 allowed | The board opens the connection, so its SYN arrives inbound and the Public profile drops it by default |
 | 4 | Firewall: inbound BLOCK rules for python removed | Windows auto-creates a block rule when a firewall prompt is dismissed, and block beats allow - so change 3 alone cannot take effect while one exists |
+| 5 | Not chosen - recorded because it happened: Windows 11 in-place upgrade (2026-10-21) replaced the "Ethernet" driver with Microsoft's generic `rtcx21x64.sys` 1.0.0.14 (2017); Realtek's own driver 10.80.20.407 (2026-04-07) was then installed | Changes 1-3 survived the upgrade. It falls inside the 2026-10-21..28 outage (see Troubleshooting); whether it caused it was not established |
+
+Check the driver after any Windows update:
+
+```powershell
+Get-NetAdapter -Name "Ethernet" | Select-Object DriverVersion, DriverDate, DriverProvider
+# Realtek's power-saving options; "Green Ethernet" and "Gigabit Lite" read Enabled on 2026-10-22
+Get-NetAdapterAdvancedProperty -Name "Ethernet" |
+  Where-Object DisplayName -match 'Green|Lite|Energy|Power' | Select-Object DisplayName, DisplayValue
+```
 
 Commands, all from an Administrator PowerShell:
 
@@ -116,9 +129,45 @@ Get-NetAdapter -Name "Ethernet" | Select-Object Name,Status,LinkSpeed
 # 3. L2 reaches the board: an entry here proves cable, PHY and addressing
 Get-NetNeighbor -IPAddress 192.168.1.50
 
-# 4. the echo server is bound
+# 4. a server is bound - the echo server (transport rows) OR the handshake
+#    server (handshake rows); both default to port 5001, so only one at a time
 Get-NetTCPConnection -LocalPort 5001 -State Listen
 ```
+
+Step 3 only works while the board's interface is UP. At boot the firmware
+holds it administratively down (so the network stack is idle while crypto is
+measured) until a transport/handshake row - or the `NET` command below - brings
+it up. A board that was just reset answers nothing, not even ARP, by design.
+
+## Network diagnostics (board side)
+
+Any image with the `net` feature (`net-test`, `unified`, `handshake-test`)
+has two console commands for this. Enter command mode (`CMD`) first.
+
+```
+NET                      # interface up and LEFT up, then a status block
+PING 192.168.1.100 4     # ICMPv4 echo requests sent FROM the board
+```
+
+`NET` prints the address the stack actually applied, the interface's MAC
+address (flagged if it is all-zero or multicast, which no peer accepts), the
+admin/carrier state, and the Ethernet MAC's own hardware counters, read from
+the MMC registers: `tx_good`, collisions, `rx_unicast_good`, `rx_crc_err`. After
+`NET` the board answers `ping 192.168.1.50` from the PC until the next reset.
+
+`PING` reports each reply or timeout, then how far those counters moved during
+the ping. That is the line that matters:
+
+| Replies | `tx_good` moved | Meaning |
+|---|---|---|
+| yes | yes | link fine end to end |
+| none | yes, `rx_unicast` did not | frames leave the MCU and nothing comes back: look AFTER the MAC (PHY, RMII solder bridges, RJ45, cable) or at the peer |
+| none | no | frames never reached the MAC: stack/driver side |
+
+For a board that answers ping from boot, without any command, build with
+`-DCONFIG_PQC_NET_HOLD_DOWN=n` (debugging only - the banner then warns that
+crypto rows ran with the network stack active, so they are not comparable with
+the published dataset).
 
 ## Troubleshooting, in the order symptoms appeared
 
@@ -145,6 +194,23 @@ Observed during bring-up on 2026-08-24: `errno=116 after 3000 ms`, with the
 board reporting `ip=192.168.1.50 mask=255.255.255.0 gw=192.168.1.1`. Correct
 addressing plus a timeout means the device side was complete and the packet was
 being discarded at the host - which is what pointed at the block rule.
+
+The same `errno=116` returned on 2026-10-21 and lasted until 2026-10-28, but
+with a different signature - check for it before blaming the firewall:
+
+```powershell
+(Get-NetAdapterStatistics -Name "Ethernet").ReceivedBytes   # before and after a RUN
+```
+
+If that counter does not move while the board's `NET` / `PING` output shows
+`tx_good` rising, nothing the board sends reaches the PC's adapter at all, so no
+firewall rule is involved (switching the firewall off changed nothing). The
+outage cleared without the cause being established; WBS.md "Network outage"
+lists what was ruled out. Useful isolation step from that episode:
+`../stm32-eth-echo` - a minimal stock-Zephyr app OUTSIDE this repo (not tracked
+here) that brings the interface up at boot, answers ping and echoes TCP/UDP on
+port 4242, with no code from this project. If it fails the same way, the
+cause is not in this repo.
 
 ## If the host firewall cannot be made to cooperate
 

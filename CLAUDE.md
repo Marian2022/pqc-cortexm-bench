@@ -58,8 +58,11 @@ nearest `.west/`. See the README for the migration.
 - **Board:** `nucleo_h753zi` (STM32H753ZI, Cortex-M7 @ 480 MHz, 2 MB Flash / 1 MB SRAM).
   Has CRYP/HASH accelerators (AES/hash) but **no public-key accelerator** -> RSA/ECDSA run in
   software, which is the fair comparison against software PQC.
-- **Host:** Windows 10, built **natively** (not WSL) from the repo's `.venv`; Zephyr SDK 1.0.1
-  via `west sdk install -t arm-zephyr-eabi`. WSL2 also works but is not what these builds use.
+- **Host:** Windows 11 (in-place upgraded from Windows 10 on 2026-10-21 - see
+  `docs/bench-setup.md`), built **natively** (not WSL) from the topdir's `.venv`; Zephyr SDK 1.0.1
+  via `west sdk install -t arm-zephyr-eabi`. WSL2 also works but is not what these builds use (on
+  this PC it is installed but cannot mount C:, and there is no native gcc, so
+  `scripts/check.py --only ctest` cannot run here).
 
 ## PQC source strategy (decided)
 
@@ -104,20 +107,27 @@ pqc-cortexm-bench/           <- this repo == manifest repo, a sibling of those
   prj.conf, Kconfig          <- base config; bench/command-loop knobs (in the boot banner)
   images.json                <- the image catalog: features, conf fragments, sources
   boards/nucleo_h753zi.{conf,overlay}
-  conf/                      <- cache-off, kat, mbedtls, net, wolfssl, debug fragments
+  conf/                      <- cache-off, kat, mbedtls, net, wolfssl, handshake, debug fragments
   src/
     main.c command.c fault.c          <- boot, run-time command loop, fault reporting
     bench.c bench_stats.c             <- the measurement harness and statistics
     bench_provider.h image_features.h <- provider dispatch, per-image feature flags
     pqm4_bench.c wolf_bench.c baseline_classic.c   <- the three crypto providers
     kat_classic.c kat/                <- known-answer tests and vectors
-    net_bench.c rng_bench.c led_play.c
+    net_bench.c net_diag.c rng_bench.c led_play.c  <- transport rows, NET/PING diagnostics
+    handshake.c handshake_wire.c handshake_crypto.c <- WP5 client (docs/wp5-protocol-spec.md)
   modules/pqm4_glue/         <- glue module (zephyr/module.yml, CMakeLists.txt, Kconfig,
                                 pqc_glue.c, hal_zephyr.c, randombytes*.c, include/)
   modules/pqc_core/          <- VENDORED pqm4 + generated rename headers + vendor.py
-  host/                      <- pqbench engine, CLI, GUI, host/tests
-  scripts/{check.py,build_app.py}, tests/host_c/, docs/
+  host/                      <- pqbench engine, CLI, GUI, host/tests; echo_server.py and
+                                handshake_server.py (WP5 server, pqbench/handshake_*.py)
+  tools/                     <- generators, force-added (gitignored dir): gen_classic_kat.py,
+                                gen_handshake_keys.py
+  scripts/{check.py,build_app.py}, tests/host_c/, docs/, start_gui.bat
 ```
+
+`../stm32-eth-echo/` (beside this repo in the topdir, NOT tracked here) is a minimal stock-Zephyr
+Ethernet echo app used to isolate board/network faults from this project's code.
 
 ## Build / flash / bench (native Windows, from the repo root)
 
@@ -129,8 +139,14 @@ west flash -d build/unified --runner openocd
 `-DIMAGE` selects which **providers** an image carries; which scheme and operation gets measured is
 chosen at RUN time over the serial port, so changing what you measure never needs a rebuild.
 Images (canonical list in `images.json`): `unified` (default - pqm4 + wolfCrypt + PSA + TCP),
-`all` (pqm4 only), `classic` (PSA only), `wolf-all`, `net-test`, `kat`, `ledtest`.
+`all` (pqm4 only), `classic` (PSA only), `wolf-all`, `net-test`, `kat`, `ledtest`,
+`handshake-test` (pqm4 + TCP + the WP5 handshake client).
 `-DSCHEME=` is **removed**; CMake fails with a message pointing at `-DIMAGE`.
+
+Console commands: `ID INFO MEM RUN ALL KAT BYE`, plus `NET` / `PING <ip> [count]` in images with
+the `net` feature (network diagnostics, see `docs/bench-setup.md`). The handshake rows need the
+host handshake server (`python host/handshake_server.py` or the GUI "Handshake server" page) on
+port 5001 instead of the echo server.
 
 Drive it from the host app rather than by hand: `python host/pq_bench.py doctor|build|verify|measure`,
 or `python host/pq_bench_gui.py`. See `docs/host-app.md`.

@@ -128,6 +128,13 @@ void NetBench_Prepare(void)
    if (iface == NULL) {
       return;
    }
+   if (!IS_ENABLED(CONFIG_PQC_NET_HOLD_DOWN)) {
+      /* Diagnostic configuration only: crypto rows measured with this are
+		 * not comparable with the published ones, so the banner says it. */
+      printk("# net: interface LEFT UP at boot (CONFIG_PQC_NET_HOLD_DOWN=n) - board answers ping, "
+             "but crypto rows run with the network stack active\n");
+      return;
+   }
    rc = net_if_down(iface);
    if ((rc != 0) && (rc != -EALREADY)) {
       printk("# WARNING: net_if_down rc=%d - network stack stays active "
@@ -136,6 +143,11 @@ void NetBench_Prepare(void)
       return;
    }
    printk("# net: interface held down until the transport rows run\n");
+}
+
+int NetBench_BringUpLink(void)
+{
+   return NetBench_WaitForLink();
 }
 
 /************************ Private Functions ***********************************/

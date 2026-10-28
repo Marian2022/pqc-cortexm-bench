@@ -43,6 +43,9 @@
 #if PQC_FEATURE_NET
 #include "net_bench.h"
 #endif
+#if PQC_FEATURE_HANDSHAKE
+#include "handshake.h"
+#endif
 #if PQC_FEATURE_LEDS
 #include "led_play.h"
 #endif
@@ -60,10 +63,11 @@
 /* Autorun order is fixed so two captures from different days line up row for
  * row: pqm4 first (the reference implementation), wolfCrypt against it, the
  * classical baselines that quantify the cost of transition, the RNG rows that
- * let the share of each of those be computed, and finally the transport -
- * last because it depends on a reachable peer and must not delay the crypto
- * rows if there is none. The KAT image measures nothing, so it has no
- * providers. */
+ * let the share of each of those be computed, then the transport - after the
+ * crypto rows because it depends on a reachable peer and must not delay them
+ * if there is none - and finally the handshake, which builds on both the
+ * crypto and the transport and so must run after both. The KAT image
+ * measures nothing, so it has no providers. */
 static const BenchProvider_t *const app_providers[] = {
 #if !PQC_FEATURE_KAT
 #if PQC_FEATURE_PQM4
@@ -80,6 +84,9 @@ static const BenchProvider_t *const app_providers[] = {
 #endif
 #if PQC_FEATURE_NET
       &NetBench_Provider,
+#endif
+#if PQC_FEATURE_HANDSHAKE
+      &HandshakeBench_Provider,
 #endif
 #endif     /* !PQC_FEATURE_KAT */
       NULL /* keeps the array non-empty; never counted */

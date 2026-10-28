@@ -47,7 +47,7 @@ built on RSA/ECDSA. WP1 to WP3 build the instrument; WP5 is the thing being meas
 | WP2 | Energy measurement with PPK2 | `[ ]` PPK2 is in hand; the software seam is in place, PPK2Controller is not written |
 | WP3 | Windows host application | `[x]` engine + CLI + GUI all driven runs on hardware 2026-09-24 |
 | WP4 | Benchmark suite and dissertation | `[~]` the cache-ON dataset exists; cache-OFF, energy and the writing do not |
-| WP5 | PQC secure channel over Ethernet (device plus host server) | `[~]` transport bring-up done and measured; the handshake itself not started - **now the critical path** |
+| WP5 | PQC secure channel over Ethernet (device plus host server) | `[~]` spec written (T5.2); board client and independent host server complete real handshakes, all three security levels (M7, 2026-10-28); per-phase timing, record layer, classical counterpart and the handshake dataset still open - **the critical path** |
 | WP6 | Optional depth studies | `[ ]` not started, none blocking |
 
 ## Milestones
@@ -61,7 +61,7 @@ built on RSA/ECDSA. WP1 to WP3 build the instrument; WP5 is the thing being meas
 | M4 | Full scheme matrix builds | All 8 schemes produce a flashable image | `[x]` one image carries all of them; D1 resolved by the vendored tree |
 | M5 | Complete speed + memory dataset | All 8 schemes x their ops measured and validated (O2 partial, O3) | `[~]` cache-ON captured in one 72-row run (`results/20260924-232804`); cache-OFF outstanding |
 | M6 | Energy dataset | Energy per op for all schemes (O2 complete) | `[ ]` needs PPK2Controller (WP2) |
-| M7 | First PQC handshake | Board and host server complete a post-quantum handshake over Ethernet and exchange data | `[ ]` |
+| M7 | First PQC handshake | Board and host server complete a post-quantum handshake over Ethernet and exchange data | `[x]` handshake part reached 2026-10-28 (`results/20261028-232032`): all three profiles, 100/100 each, against the independent host server. "Exchange data" waits on the record layer (T5.3.3) |
 | M8 | Handshake dataset | Handshake metrics for PQC and classical across security levels (O4) | `[ ]` |
 | M9 | Thesis chapters | Tables, figures and written analysis for O1-O4 | `[ ]` |
 
@@ -117,6 +117,24 @@ verify one signature:
 **PQC is 12.6x faster on compute.** It sends 4,397 B against 128 B (34x more), which on this link
 costs ~825 us extra - so roughly 7.2 ms against 79.4 ms end to end. On a constrained link the byte
 cost would dominate and this could invert; that is T5.6.4, and it is the honest caveat.
+
+### First real handshakes (2026-10-28, `results/20261028-232032`)
+
+Image `handshake-test`, caches ON, 100 iterations per profile, board client against the
+independent Python server (`pqcrypto`). One `connect` row is one full attempt timed on the board:
+TCP connect, the three flights, close - so it includes the network and the PC's encap + sign.
+
+| Profile | Median | Time | CV | Stack | Board crypto, inferred | Remainder, inferred |
+|---|---|---|---|---|---|---|
+| pqc-512 (ML-KEM-512 + ML-DSA-44) | 2,600,151 | 5.417 ms | 0.36% | 9,695 B | ~1.81 M | ~0.79 M |
+| pqc-768 (ML-KEM-768 + ML-DSA-65) | 3,968,959 | 8.269 ms | 0.29% | 10,735 B | ~3.02 M | ~0.95 M |
+| pqc-1024 (ML-KEM-1024 + ML-DSA-87) | 6,256,596 | 13.035 ms | 0.22% | 12,775 B | ~5.04 M | ~1.22 M |
+
+"Inferred" columns are NOT measured: board crypto = keygen + decap + verify medians from the same
+run's primitive rows; the remainder (network, PC-side work, TCP, key schedule) is the difference.
+Measuring the split directly is T5.3.6. The heap column read 0 and is not trustworthy for PSA
+allocations. The pqc-768 total (8.27 ms) sits close to the 7.2 ms estimated above from primitives
+plus transport, which is a useful sanity check rather than a result.
 
 ### pqm4 versus wolfCrypt
 
@@ -350,40 +368,96 @@ a research vehicle, not a product, and the thesis has to say so plainly.
       2048 B (cv 3,000 -> 32,713 ppm) is the MTU segmentation cost, which is the part a PQC flight
       pays and a classical one does not.
 - `[ ]` T5.1.5 Record the Flash and RAM cost of the network stack alone - it is far from free
+- `[x]` T5.1.6 Network diagnostics on the console (`src/net_diag.c`, every image with `net`): `NET`
+      brings the interface up and leaves it up (so the board answers ARP/ping), and prints the
+      applied address, the MAC address and the Ethernet MAC's own MMC frame counters; `PING <ip>
+      [count]` pings from the board and reports the MMC TX/RX deltas. `CONFIG_PQC_NET_HOLD_DOWN=n`
+      skips the boot-time hold-down (debug only). Written during the 2026-10-21..28 outage (see
+      "Network outage" under Blockers); how to read the output is in `docs/bench-setup.md`
 
 ### WP5.2 Protocol design
 
-- `[ ]` T5.2.1 Settle Decision D4 and write the protocol specification down before coding
-- `[ ]` T5.2.2 Define the message flights, wire format and length fields
-- `[ ]` T5.2.3 Define the key schedule: transcript hash, HKDF-SHA256 derivation, traffic keys
-- `[ ]` T5.2.4 Define authentication: ML-DSA signature over the transcript, with a certificate or a
-      pre-provisioned public key
-- `[ ]` T5.2.5 Define the record layer: AES-GCM, nonce construction, sequence numbers
-- `[ ]` T5.2.6 Define the classical counterpart protocol so the comparison is like for like
-- `[ ]` T5.2.7 State the security caveats explicitly: no downgrade protection, no resumption, no
-      formal analysis, not interoperable with real TLS
+- `[x]` T5.2.1 Settle Decision D4 and write the protocol specification down before coding -
+      [`docs/wp5-protocol-spec.md`](docs/wp5-protocol-spec.md), 2026-10-21
+- `[x]` T5.2.2 Define the message flights, wire format and length fields - spec SS3
+- `[x]` T5.2.3 Define the key schedule: transcript hash, HKDF-SHA256 derivation, traffic keys -
+      spec SS4
+- `[x]` T5.2.4 Define authentication: ML-DSA signature over the transcript, with a certificate or a
+      pre-provisioned public key - spec SS5 (pre-provisioned raw key, D6)
+- `[x]` T5.2.5 Define the record layer: AES-GCM, nonce construction, sequence numbers - spec SS6
+- `[x]` T5.2.6 Define the classical counterpart protocol so the comparison is like for like -
+      spec SS7
+- `[x]` T5.2.7 State the security caveats explicitly: no downgrade protection, no resumption, no
+      formal analysis, not interoperable with real TLS - spec SS8
 
 ### WP5.3 Device implementation
 
-- `[ ]` T5.3.1 Handshake state machine on the board
-- `[ ]` T5.3.2 Wire it to the pqm4 glue for ML-KEM and ML-DSA
+Image `handshake-test` (`features: pqm4, net, handshake`), kept separate from `unified` for now.
+First run on hardware against the host server: `results/20261028-232032` (see M7).
+
+- `[x]` T5.3.1 Handshake state machine on the board - `src/handshake.c`, a `HandshakeBench_Provider`
+      (scheme = security-level profile `pqc-512`/`pqc-768`/`pqc-1024`, op `connect`), gated and
+      measured through `Bench_RunOperation` like every other provider. Client side of spec
+      SS3-SS5: ClientHello, receive and verify ServerHello (pin check, ML-DSA signature,
+      Finished_S), send ClientFinished. VERIFIED ON HARDWARE 2026-10-28: all three profiles
+      complete 100/100 handshakes against `host/pqbench/handshake_server.py`. The first real build
+      found one bug (a stray `*/` in the file's banner comment); nothing else needed changing.
+- `[x]` T5.3.2 Wire it to the pqm4 glue for ML-KEM and ML-DSA - `src/handshake.c` calls
+      `pqc_kem_impls[]`/`pqc_sign_impls[]` directly (`kem->keypair`, `kem->dec`, `sign->verify` only -
+      the client never encapsulates or signs, that is the server's job). Verified by the same run.
 - `[ ]` T5.3.3 Record layer using the STM32 CRYP AES accelerator where available
-- `[ ]` T5.3.4 Static buffer sizing for the largest scheme (an ML-DSA-87 signature is 4627 bytes)
-- `[ ]` T5.3.5 Handle handshake messages spanning several TCP segments
-- `[ ]` T5.3.6 Instrument each handshake phase with the existing cycle counter and trigger GPIO
+- `[x]` T5.3.4 Static buffer sizing for the largest scheme (an ML-DSA-87 signature is 4627 bytes) -
+      `HANDSHAKE_TX_BUFFER_BYTES`/`HANDSHAKE_RX_BUFFER_BYTES` in `src/handshake.c`, from the
+      registry's own `PQC_REG_MAX_*` constants
+- `[x]` T5.3.5 Handle handshake messages spanning several TCP segments - `Handshake_RecvExact`/
+      `Handshake_RecvMessage` loop like `net_bench.c`'s echo read; `HandshakeWire_Decode*` reports
+      `HANDSHAKE_WIRE_ERR_TRUNCATED` distinctly from a malformed message, so a short read is
+      "wait for more", never an error. The pqc-1024 ServerHello (~8.9 KB) proves it on hardware
+- `[ ]` T5.3.6 Instrument each handshake phase with the existing cycle counter and trigger GPIO -
+      today one `connect` row times the WHOLE attempt (TCP connect through ClientFinished and
+      close), including the network and the PC's own work; splitting it is this task
 - `[ ]` T5.3.7 Classical variant of the same state machine (ECDHE-P256 with ECDSA-P256, and RSA-2048)
+
+Supporting modules: `src/handshake_wire.c/.h` (byte-level framing, spec SS3; plain C11, host-tested
+by `tests/host_c/test_handshake_wire.c`, 41 checks) and `src/handshake_crypto.c/.h` (HKDF-SHA256 key
+schedule and Finished HMAC on PSA, spec SS4; config in `conf/handshake.conf`). The C host test has
+so far been run with MSVC only - this machine has no gcc and its WSL cannot mount C:, so
+`scripts/check.py --only ctest` cannot run here; treat a gcc/WSL run as still owed.
 
 ### WP5.4 Host server
 
-- `[ ]` T5.4.1 Python server speaking the same protocol, reusing the existing host tooling
-- `[ ]` T5.4.2 Independent PQC implementation on the host (liboqs or PQClean) so the server doubles
-      as an interop oracle - a handshake that completes against an independent implementation is
-      strong evidence that the device side is correct
-- `[ ]` T5.4.3 Deterministic test mode with fixed seeds, for reproducible transcripts
-- `[ ]` T5.4.4 Capture per-flight byte counts and timing on the server side
-- `[ ]` T5.4.5 Negative tests: tampered signature, wrong ciphertext, truncated flight, replayed
-      record - every one must fail closed
-- `[ ]` T5.4.6 Surface the server in the host application as a tab or a subcommand
+- `[x]` T5.4.1 Python server speaking the same protocol, reusing the existing host tooling -
+      `host/pqbench/handshake_server.py` (`HandshakeServer`, same start/stop/status shape as
+      `server.py`'s `EchoServer`) and the CLI `python host/handshake_server.py` (port 5001, the
+      firmware's default `PQC_PEER_PORT`). Ports the C framing and key schedule to
+      `host/pqbench/handshake_wire.py` and `host/pqbench/handshake_crypto.py` (same separate
+      Extract/Expand and "pqcb " HkdfLabel prefix). `host/tests/test_handshake_protocol.py` runs a
+      from-scratch Python client against it over loopback for all three profiles plus a
+      tampered-signature case. Verified against the real board 2026-10-28 (M7).
+- `[x]` T5.4.2 Independent PQC implementation on the host, so the server doubles as an interop
+      oracle. Uses `pqcrypto` (PyPI, Rust-backed FIPS 203/204, prebuilt wheels; see
+      `host/requirements.txt` for why not liboqs-python), a codebase independent of the firmware's
+      pqm4 - so the 2026-10-28 run is a cross-implementation handshake, not code agreeing with
+      itself. Marked done on that claim; it is not liboqs specifically. The server's three static
+      ML-DSA keypairs come from `tools/gen_handshake_keys.py` (force-added, like
+      `tools/gen_classic_kat.py`, because `/tools/` is gitignored); the secret halves live in
+      `host/pqbench/handshake_dev_keys.json`, the public halves are pinned in `src/handshake.c`'s
+      `handshake_pinned_keys[]`. Development keys only - spec SS8 disclaims any security property.
+- `[ ]` T5.4.3 Deterministic test mode with fixed seeds, for reproducible transcripts - the server
+      currently draws `server_random` from `os.urandom`; needs a scripted-RNG mode mirroring the
+      firmware's `kat` image approach
+- `[ ]` T5.4.4 Capture per-flight byte counts and timing on the server side - `HandshakeServer`
+      counts connections/completions/failures only, no per-flight byte/timing capture yet
+- `[ ]` T5.4.5 Negative tests: tampered signature (covered in `test_handshake_protocol.py`), wrong
+      ciphertext, truncated flight, replayed record - every one must fail closed. The other three
+      from spec SS9's table are still to do
+- `[x]` T5.4.6 Surface the server in the host application - GUI page "Handshake server"
+      (`host/gui/pages/handshake_server.py`, TOOLS section after "Transport server"; bind address,
+      port, Start/Stop, status, event log) on the same `HandshakeServer` object, with its own
+      settings keys and a second status-bar pill. If the dev keys are missing the page shows the
+      fix (`tools/gen_handshake_keys.py`) instead of crashing the app. Verified headlessly
+      (`QT_QPA_PLATFORM=offscreen`: construction, start/stop, degraded path). `start_gui.bat` at the
+      repo root launches the app.
 
 ### WP5.5 Handshake measurements
 
@@ -445,7 +519,9 @@ classical baseline, in one reproducible run.
 
 So the primitive chain is no longer the critical path. What remains on it is narrow and known:
 the cache-OFF configuration, wolfCrypt's memory, and energy. **WP5 is now the critical path**, and
-it is the only work left that stands between TRL 4 and the TRL 5 the brief commits to.
+it is the only work left that stands between TRL 4 and the TRL 5 the brief commits to. As of
+2026-10-28 its first gate, M7's handshake, is passed; what is left is turning it into a dataset
+(M8): per-phase timing, the classical counterpart, bytes on the wire and the record layer.
 
 ## Blockers
 
@@ -457,8 +533,27 @@ it is the only work left that stands between TRL 4 and the TRL 5 the brief commi
 | B4 | ~~Board not connected~~ | CLEARED - board measured on 22 and 24 September | - |
 | B5 | ~~Iterations fixed at build time~~ | CLEARED - `RUN <provider> <scheme> <op> [iters]` (T1.4.3) | - |
 | B6 | wolfCrypt's memory is invisible to the harness | The RAM half of the provider comparison cannot be published | T1.3.12 |
+| B7 | ~~`src/handshake.c` never built or run on hardware~~ | CLEARED - builds with the real ARM toolchain (one stray `*/` fixed) and completed 100/100 handshakes per profile on the board, 2026-10-28 | - |
+| B8 | ~~Board-to-PC Ethernet carries no frames~~ | CLEARED 2026-10-28 without an established cause - see "Network outage" below | - |
 
 Only B2 and B6 are live. Both are small, and neither blocks WP5.
+
+### Network outage 2026-10-21..28 (cause not established)
+
+From 2026-10-21 every board-to-PC connection timed out (`ETIMEDOUT`, handshake `rc=-3`) although
+the link negotiated 100 Mbps full duplex on both ends. It cleared before the 2026-10-28 run; what
+changed was not recorded, so the root cause is unknown. An interim conclusion that the board's
+Ethernet transmit path was damaged was wrong. What was measured, for next time:
+
+- The PC's adapter counted 0 received bytes from the board (direct, through a router, and on a
+  laptop), while the board's MAC MMC counter `tx_good` rose and the PHY (LAN8742A, MDIO address 0)
+  read healthy: link up, auto-negotiation done, 0 symbol errors.
+- Firmware was ruled out: same Ethernet code, DMA buffer placement and pin setup as the September
+  build that worked, and the out-of-repo stock-Zephyr app `../stm32-eth-echo` failed the same way.
+- Host changes in that window: a Windows 11 in-place upgrade on 2026-10-21 replaced the Realtek NIC
+  driver with Microsoft's generic `rtcx21x64` 1.0.0.14 (2017); Realtek's 10.80.20.407 was then
+  installed. Recorded in `docs/bench-setup.md`.
+- Tools that came out of it: the `NET` / `PING` console diagnostics (T5.1.6) and `stm32-eth-echo`.
 
 ## Open decisions
 
@@ -512,18 +607,28 @@ The channel counts as complete only when all of these hold:
 
 ## Next actions
 
-1. **Run the cache-OFF configuration** to finish M5. Cache-off is what compares with the
+1. **Per-phase handshake timing (T5.3.6)** - split each `connect` into board compute (keygen,
+   decap, verify, key schedule) and waiting on the network/PC, so T5.5.1 is measured rather than
+   inferred from the primitive rows as in the 2026-10-28 table.
+2. **Classical counterpart (T5.3.7)** - ECDHE-P256 + ECDSA-P256 (and RSA-2048) through the same
+   state machine and wire format. Without it there is no O4 comparison, only PQC numbers.
+3. **Host-server items T5.4.3-T5.4.5** - deterministic server RNG, per-flight byte counts and
+   timing (feeds T5.5.2), and the rest of spec SS9's negative tests (wrong ciphertext, truncated
+   flight, replayed record).
+4. **Record layer (T5.3.3)** - the "exchange data" half of M7, and T5.5.7 throughput.
+5. **Re-run the handshake on a cache-OFF build** and repeat the cache-ON run on another day, so the
+   handshake rows meet the same definition of done as the primitives.
+6. **Run the cache-OFF configuration** to finish M5. Cache-off is what compares with the
    Cortex-M4 literature, and the methodology asks for both. Same run, tick Caches OFF.
-2. **Make wolfCrypt's memory visible** (T1.3.12) before any RAM figure goes in a chapter.
-3. **Implement `PPK2Controller`** (WP2). This is the last piece of O2 and the only thing keeping
+7. **Make wolfCrypt's memory visible** (T1.3.12) before any RAM figure goes in a chapter.
+8. **Implement `PPK2Controller`** (WP2). This is the last piece of O2 and the only thing keeping
    M6 open. Doing it BEFORE re-running the matrix avoids running the whole matrix twice, since
    energy is captured per measured window alongside the cycles.
-4. Capture the classical heap figure with `conf/mem-profile.conf` (T1.3.10).
-5. Settle O4's scope against the thesis brief: the brief promises DTLS 1.3 + MQTT against a
+9. Capture the classical heap figure with `conf/mem-profile.conf` (T1.3.10).
+10. Settle O4's scope against the thesis brief: the brief promises DTLS 1.3 + MQTT against a
    Mosquitto broker on a Raspberry Pi, while D4 commits to a bespoke TLS-1.3-shaped handshake over
    TCP with DTLS/MQTT demoted to extrapolation (T5.6.5). The October-February window is sized for
    one of those, not both, and the TRL 5 claim rests on whichever is chosen.
-6. Then WP5. It is the whole October-February window and the only path from TRL 4 to TRL 5.
 
 ### Where this sits against the thesis timetable
 

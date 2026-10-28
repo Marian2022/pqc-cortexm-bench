@@ -15,6 +15,7 @@ from PySide6.QtWidgets import (QButtonGroup, QHBoxLayout, QLabel, QMainWindow,
 from . import icons, theme, widgets
 from .pages.console import ConsolePage
 from .pages.firmware import FirmwarePage
+from .pages.handshake_server import HandshakeServerPage
 from .pages.home import HomePage
 from .pages.measure import MeasurePage
 from .pages.results import ResultsPage
@@ -28,7 +29,7 @@ APP_SUBTITLE = "Cortex-M7 measurement workbench"
 
 NAVIGATION = [
     ("WORKFLOW", [HomePage, FirmwarePage, VerifyPage, MeasurePage, ResultsPage]),
-    ("TOOLS", [ConsolePage, ServerPage, SettingsPage]),
+    ("TOOLS", [ConsolePage, ServerPage, HandshakeServerPage, SettingsPage]),
 ]
 
 
@@ -63,9 +64,11 @@ class MainWindow(QMainWindow):
 
         self._server_timer = QTimer(self)
         self._server_timer.timeout.connect(self._refresh_server_pill)
+        self._server_timer.timeout.connect(self._refresh_handshake_pill)
         self._server_timer.start(700)
         self._refresh_board_pill()
         self._refresh_server_pill()
+        self._refresh_handshake_pill()
         self.navigate(HomePage.key)
 
     # ---- navigation ----------------------------------------------------------
@@ -151,6 +154,7 @@ class MainWindow(QMainWindow):
         bar.setSizeGripEnabled(False)
         self._board_pill = widgets.StatusPill("", "muted")
         self._server_pill = widgets.StatusPill("", "muted")
+        self._handshake_pill = widgets.StatusPill("", "muted")
         self._job_label = QLabel("Ready")
         self._job_label.setObjectName("Muted")
         self._job_progress = QProgressBar()
@@ -163,6 +167,8 @@ class MainWindow(QMainWindow):
         bar.addWidget(self._board_pill)
         bar.addWidget(QLabel("   "))
         bar.addWidget(self._server_pill)
+        bar.addWidget(QLabel("   "))
+        bar.addWidget(self._handshake_pill)
         bar.addWidget(QLabel("   "))
         bar.addWidget(self._job_label, 1)
         bar.addPermanentWidget(self._job_progress)
@@ -191,6 +197,19 @@ class MainWindow(QMainWindow):
             self._server_pill.set_status("Echo server error", "danger")
         else:
             self._server_pill.set_status("Echo server stopped", "muted")
+
+    def _refresh_handshake_pill(self) -> None:
+        if self.state.handshake_server is None:
+            self._handshake_pill.set_status("Handshake server unavailable", "danger")
+            return
+        status = self.state.handshake_server.status()
+        if status.is_running:
+            tone = "success" if status.state == "connected" else "info"
+            self._handshake_pill.set_status(f"Handshake server {status.state} :{status.port}", tone)
+        elif status.state == "error":
+            self._handshake_pill.set_status("Handshake server error", "danger")
+        else:
+            self._handshake_pill.set_status("Handshake server stopped", "muted")
 
     def _on_job_started(self, title: str) -> None:
         self._job_label.setText(f"{title} ...")
@@ -228,4 +247,6 @@ class MainWindow(QMainWindow):
             self.state.jobs.cancel()
         self.state.release_port()
         self.state.echo_server.stop()
+        if self.state.handshake_server is not None:
+            self.state.handshake_server.stop()
         event.accept()

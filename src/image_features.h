@@ -19,12 +19,13 @@
 /************************ Defines *********************************************/
 
 #if !defined(PQC_FEATURE_PQM4) || !defined(PQC_FEATURE_WOLF) || !defined(PQC_FEATURE_CLASSIC) || \
-      !defined(PQC_FEATURE_NET) || !defined(PQC_FEATURE_KAT) || !defined(PQC_FEATURE_LEDS) || !defined(PQC_IMAGE_NAME)
+      !defined(PQC_FEATURE_NET) || !defined(PQC_FEATURE_KAT) || !defined(PQC_FEATURE_LEDS) ||    \
+      !defined(PQC_FEATURE_HANDSHAKE) || !defined(PQC_IMAGE_NAME)
 #error "PQC_FEATURE_* / PQC_IMAGE_NAME come from images.json via the top-level CMakeLists - build with -DIMAGE=<name>"
 #endif
 
 /* Any crypto provider: these images also carry the RNG cost rows. */
-#if PQC_FEATURE_PQM4 || PQC_FEATURE_WOLF || PQC_FEATURE_CLASSIC
+#if PQC_FEATURE_PQM4 || PQC_FEATURE_WOLF || PQC_FEATURE_CLASSIC || PQC_FEATURE_HANDSHAKE
 #define PQC_FEATURE_ANY_CRYPTO 1
 #else
 #define PQC_FEATURE_ANY_CRYPTO 0

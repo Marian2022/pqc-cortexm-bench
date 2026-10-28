@@ -28,6 +28,10 @@
 #include "bench.h"
 #include "image_features.h"
 
+#if PQC_FEATURE_NET
+#include "net_diag.h"
+#endif
+
 /************************ Defines *********************************************/
 
 #define COMMAND_LINE_BYTES       96U
@@ -45,6 +49,7 @@
 #define COMMAND_ERROR_NO_ROWS          4
 #define COMMAND_ERROR_KAT              5
 #define COMMAND_ERROR_BAD_ARGUMENT     6
+#define COMMAND_ERROR_NETWORK          7
 
 #define COMMAND_DECIMAL_BASE 10
 
@@ -81,6 +86,10 @@ static void Command_HandleMemory(void);
 static void Command_HandleRun(const Command_Config_t *const config, char *tokens[], size_t token_count);
 static void Command_PrintCell(const char *provider_name, const char *scheme_name, const char *operation_name,
                               void *user_context);
+#if PQC_FEATURE_NET
+static void Command_HandleNet(void);
+static void Command_HandlePing(char *tokens[], size_t token_count);
+#endif
 
 /************************ Public Functions ************************************/
 
@@ -273,7 +282,11 @@ static bool Command_ParseIterations(const char *const text, uint32_t *const valu
 
 static void Command_Serve(const Command_Config_t *const config)
 {
+#if PQC_FEATURE_NET
+   printk("# command mode: ID INFO MEM RUN ALL KAT NET PING BYE\n");
+#else
    printk("# command mode: ID INFO MEM RUN ALL KAT BYE\n");
+#endif
    printk("OK\n");
 
    for (;;) {
@@ -328,6 +341,12 @@ static void Command_Serve(const Command_Config_t *const config)
                printk("ERR %d kat rc=%d\n", COMMAND_ERROR_KAT, rc);
             }
          }
+#if PQC_FEATURE_NET
+      } else if (strcmp(tokens[0], "NET") == 0) {
+         Command_HandleNet();
+      } else if (strcmp(tokens[0], "PING") == 0) {
+         Command_HandlePing(tokens, token_count);
+#endif
       } else if ((strcmp(tokens[0], "BYE") == 0) || (strcmp(tokens[0], "QUIT") == 0)) {
          printk("OK\n");
          return;
@@ -417,3 +436,41 @@ static void Command_HandleRun(const Command_Config_t *const config, char *tokens
       printk("OK rows=%d\n", rows);
    }
 }
+
+#if PQC_FEATURE_NET
+/* NET: interface up (and left up), status and MAC counters. */
+static void Command_HandleNet(void)
+{
+   if (NetDiag_ShowStatus() == 0) {
+      printk("OK\n");
+   } else {
+      printk("ERR %d link did not come up\n", COMMAND_ERROR_NETWORK);
+   }
+}
+
+/* PING <a.b.c.d> [count]: echo requests sent FROM the board. A run where
+ * nothing answered is still OK - the replies/timeouts are the result; ERR is
+ * reserved for a ping that could not be attempted at all. */
+static void Command_HandlePing(char *tokens[], size_t token_count)
+{
+   uint32_t count = NET_DIAG_PING_DEFAULT_COUNT;
+   int replies;
+
+   if ((token_count < 2U) || (token_count > 3U)) {
+      printk("ERR %d usage: PING <a.b.c.d> [count]\n", COMMAND_ERROR_BAD_ARGUMENT);
+      return;
+   }
+   if ((token_count == 3U) &&
+       (!Command_ParseIterations(tokens[2], &count) || (count == 0U) || (count > NET_DIAG_PING_MAXIMUM_COUNT))) {
+      printk("ERR %d count must be 1..%u\n", COMMAND_ERROR_BAD_ARGUMENT, (unsigned int)NET_DIAG_PING_MAXIMUM_COUNT);
+      return;
+   }
+
+   replies = NetDiag_Ping(tokens[1], count);
+   if (replies < 0) {
+      printk("ERR %d ping could not run rc=%d\n", COMMAND_ERROR_NETWORK, replies);
+   } else {
+      printk("OK replies=%d\n", replies);
+   }
+}
+#endif

@@ -29,6 +29,10 @@
     "ledtest": {
       "features": ["leds"],
       "description": "Board bring-up light show, no crypto. Loops until reset."
+    },
+    "handshake-test": {
+      "features": ["pqm4", "net", "handshake"],
+      "description": "WP5 secure-channel handshake client (docs/wp5-protocol-spec.md); its peer is host/handshake_server.py on port 5001. Kept out of 'unified' while the handshake and echo servers share that port."
     }
   },
   "removed_images": {
@@ -59,8 +63,8 @@
     },
     "net": {
       "conf": ["conf/net.conf"],
-      "sources": ["src/net_bench.c"],
-      "description": "Ethernet + TCP echo round trip."
+      "sources": ["src/net_bench.c", "src/net_diag.c"],
+      "description": "Ethernet + TCP echo round trip, plus the NET / PING console diagnostics."
     },
     "kat": {
       "conf": ["conf/kat.conf"],
@@ -71,6 +75,11 @@
       "conf": [],
       "sources": ["src/led_play.c"],
       "description": "LED light play."
+    },
+    "handshake": {
+      "conf": ["conf/handshake.conf"],
+      "sources": ["src/handshake.c", "src/handshake_wire.c", "src/handshake_crypto.c"],
+      "description": "WP5 handshake client state machine: ML-KEM/ML-DSA via the pqm4 registry, HKDF-SHA256 key schedule via PSA."
     }
   }
 }

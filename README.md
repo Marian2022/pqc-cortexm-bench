@@ -79,8 +79,8 @@ ever make this repo the topdir. Full story in the header of [`west.yml`](west.ym
 
 ## Prerequisites
 
-Verified on **native Windows** with a Python virtualenv (WSL2 / Ubuntu also works - follow Zephyr's
-Getting Started there instead). Into an activated venv:
+Verified on **native Windows** (10, and 11 since 2026-10) with a Python virtualenv (WSL2 / Ubuntu
+also works - follow Zephyr's Getting Started there instead). Into an activated venv:
 
 - This repo's host tooling, which includes `west`: `pip install -r requirements.txt`.
 - The PQC Bench app: `pip install -r host/requirements.txt`.
@@ -197,6 +197,7 @@ the host app only looks for build directories under the repo. From the topdir th
 | `net-test` | Ethernet and the bare TCP round trip |
 | `kat` | Correctness only: NIST ACVP vectors plus classical known answers, scripted RNG |
 | `ledtest` | Board bring-up light show, no crypto |
+| `handshake-test` | pqm4 + TCP transport + the WP5 handshake client (`docs/wp5-protocol-spec.md`); measured against the host handshake server (below). Kept out of `unified` for now |
 
 ```powershell
 # Board bring-up smoke test - flash this FIRST on a fresh board.
@@ -216,7 +217,13 @@ autorun sequence and idles - still listening, so the app can attach at any time:
 ```
 # ready: send CMD within 8000 ms for command mode
 ID / INFO / RUN <provider> <scheme> <op> [iters] / MEM / KAT / BYE
+NET / PING <a.b.c.d> [count]          (images with the net feature: network diagnostics)
 ```
+
+`NET` brings the interface up, leaves it up (so the PC can ping the board) and prints its address,
+MAC address and the Ethernet MAC's hardware frame counters; `PING` sends ICMPv4 echo requests from
+the board and reports how far those counters moved. See `docs/bench-setup.md`, "Network
+diagnostics".
 
 Missing that window is harmless: the harness reads the console between rows, so a host can
 interrupt a running autorun, and a board that finished hours ago is idle and still listening.
@@ -240,14 +247,19 @@ front ends over it, so anything you can click stays scriptable.
 Install once: `pip install -r host/requirements.txt`.
 
 ```powershell
-python host/pq_bench_gui.py          # the desktop app
+python host/pq_bench_gui.py          # the desktop app (or double-click start_gui.bat)
 python scripts/build_app.py          # package it: dist/PQC-Bench/PQC-Bench.exe
 ```
 
 The app walks through the work in order - **Home** (board, toolchain and what is built) ->
 **Firmware** (build/flash, live log, footprint per component) -> **Verify** (NIST vectors on the
 board) -> **Measure** (pick cells, live results) -> **Results** (tables, charts, report). Plus a
-**Console** serial terminal, the **Transport server**, and **Settings**.
+**Console** serial terminal, the **Transport server** (TCP echo, for the `transport` rows), the
+**Handshake server** (WP5 server, for the `handshake` rows), and **Settings**. Both servers default
+to port 5001, so run one at a time; headless equivalents are `python host/echo_server.py` and
+`python host/handshake_server.py`. The handshake server signs with development keys from
+`host/pqbench/handshake_dev_keys.json` (`tools/gen_handshake_keys.py`) whose public halves are
+pinned in `src/handshake.c` - regenerate both together or not at all.
 
 The same work, headlessly:
 
@@ -344,8 +356,9 @@ pqm4 ships no portable-C fallback.
 The classical baselines use Zephyr 4.4's PSA crypto model (`conf/mbedtls.conf`, `PSA_WANT_*`);
 the legacy `CONFIG_MBEDTLS_*_C` symbols no longer exist and must not be reintroduced.
 
-Networking images (`net-test`, and the transport rows in `unified`) need host-side setup - a static
-address on the direct link and a firewall rule. That is recorded, with the commands to undo it, in
+Networking images (`net-test`, `handshake-test`, and the transport rows in `unified`) need
+host-side setup - a static address on the direct link and a firewall rule. That is recorded, with
+the commands to undo it and the `NET` / `PING` diagnostics, in
 [`docs/bench-setup.md`](docs/bench-setup.md).
 
 ## Pinned revisions

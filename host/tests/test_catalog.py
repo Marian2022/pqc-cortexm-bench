@@ -46,7 +46,8 @@ def test_scheme_sizes_are_the_fips_values():
 @pytest.mark.parametrize("scheme,expected_kind", [
     ("ml-kem-512", "kem"), ("ml-dsa-65", "sign"), ("rsa-2048", "classic"),
     ("ecdh-p256", "classic-kex"),
-    ("tcp-echo-4627", "transport"), ("zephyr-csprng", "rng"), ("nonsense", "unknown"),
+    ("tcp-echo-4627", "transport"), ("zephyr-csprng", "rng"),
+    ("pqc-768", "handshake"), ("nonsense", "unknown"),
 ])
 def test_kind(scheme, expected_kind):
     assert catalog.kind(scheme) == expected_kind
@@ -75,6 +76,17 @@ def test_every_op_is_declared_in_all_ops():
     for scheme in catalog.ALL_SCHEMES + catalog.TRANSPORT_SCHEMES + catalog.RNG_SCHEMES:
         for op in catalog.ops_for(scheme):
             assert op in catalog.ALL_OPS, f"{scheme}/{op} missing from ALL_OPS"
+
+
+def test_handshake_test_image_exposes_its_cells():
+    # The gap this closes: cells_for_image("handshake-test") used to come
+    # back empty because provider_schemes() had no "handshake" branch, so
+    # the GUI Measure page and the CLI measure/verify commands could not see
+    # what src/handshake.c's own INFO command already reports.
+    cells = catalog.cells_for_image("handshake-test")
+    for profile in catalog.HANDSHAKE_SCHEMES:
+        assert (catalog.PROVIDER_HANDSHAKE, profile, "connect") in cells
+    assert catalog.ops_for("pqc-768") == ["connect"]
 
 
 def test_cells_cover_every_provider_of_the_image():

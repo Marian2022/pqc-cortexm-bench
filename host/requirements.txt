@@ -4,6 +4,16 @@
 # Talking to the board (serial capture, ST-LINK port detection).
 pyserial>=3.5
 
+# ML-KEM / ML-DSA for the WP5 host server (pqbench/handshake_server.py,
+# T5.4.1). Rust-backed (RustCrypto's ml-kem/ml-dsa crates via PyO3), with
+# prebuilt wheels for the common platforms - no local C/Rust toolchain
+# needed, unlike liboqs-python (not on PyPI, needs building liboqs first;
+# see the comment in the repo-root requirements.txt). Using a different
+# codebase from the firmware's vendored pqm4 here already gives the server
+# the independent-implementation property T5.4.2 asks for, short of a
+# liboqs-grade interop oracle.
+pqcrypto>=1.0
+
 # Charts, for the app's Results page and the figures in a run's report.
 # Reports and tables are plain Python - pandas and tabulate are no longer used.
 matplotlib>=3.7

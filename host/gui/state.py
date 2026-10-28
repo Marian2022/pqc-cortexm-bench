@@ -13,6 +13,9 @@ from PySide6.QtCore import QObject, QSettings, Signal
 
 from pqbench import toolchain, workspace
 from pqbench.device import DeviceController
+from pqbench.handshake_server import DEFAULT_HOST as HANDSHAKE_DEFAULT_HOST
+from pqbench.handshake_server import DEFAULT_PORT as HANDSHAKE_DEFAULT_PORT
+from pqbench.handshake_server import HandshakeServer
 from pqbench.server import EchoServer
 
 from .tasks import JobManager
@@ -33,6 +36,11 @@ class Settings:
         "command_timeout_s": 3600,
         "peer_port": 5001,
         "server_bind": "0.0.0.0",
+        # Separate keys from the echo server's above: the two servers are
+        # started independently and must not clobber each other's remembered
+        # address/port (T5.4.6).
+        "handshake_server_port": HANDSHAKE_DEFAULT_PORT,
+        "handshake_server_bind": HANDSHAKE_DEFAULT_HOST,
     }
 
     def __init__(self):
@@ -79,6 +87,17 @@ class AppState(QObject):
         self.settings = Settings()
         self.jobs = JobManager(self)
         self.echo_server = EchoServer()
+        # HandshakeServer's constructor loads the dev keys (tools/gen_handshake_keys.py's
+        # output) and the pqcrypto KEM/sign modules; on a fresh clone that has never
+        # run the generator, or an environment missing the pqcrypto dependency, that
+        # raises. One broken optional tool must not take the whole app down with it -
+        # the page checks handshake_server_error and disables itself instead.
+        self.handshake_server: HandshakeServer | None = None
+        self.handshake_server_error: str | None = None
+        try:
+            self.handshake_server = HandshakeServer()
+        except Exception as e:  # noqa: BLE001 - report, never crash app startup
+            self.handshake_server_error = str(e)
         self.toolchain_status = None
         self.identity = None
         self._console_release = None

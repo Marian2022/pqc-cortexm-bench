@@ -73,4 +73,20 @@ config PQC_COMMAND_WAIT_MS
 	  between rows, so a host can interrupt a running autorun.
 	  0 disables command mode.
 
+config PQC_NET_HOLD_DOWN
+	bool "Hold the network interface down until a transport/handshake row runs"
+	default y
+	depends on NETWORKING
+	help
+	  At boot the firmware takes the default interface administratively
+	  down so ARP, TCP timers and the network threads stay idle while crypto
+	  is measured; transport/handshake rows (and the NET / PING console
+	  commands) bring it back up. While it is down the board answers
+	  nothing - not even ARP or ping.
+
+	  Say n only for network debugging: the board then answers ping right
+	  after boot, but crypto rows run with the network stack active and are
+	  not comparable with the published dataset. The boot banner says which
+	  is in effect.
+
 endmenu

@@ -59,9 +59,10 @@ PROVIDER_WOLFCRYPT = "wolfcrypt"
 PROVIDER_MBEDTLS = "mbedtls"
 PROVIDER_RNG = "rng"
 PROVIDER_TRANSPORT = "transport"
+PROVIDER_HANDSHAKE = "handshake"
 
 PROVIDERS = [PROVIDER_PQM4, PROVIDER_WOLFCRYPT, PROVIDER_MBEDTLS, PROVIDER_RNG,
-             PROVIDER_TRANSPORT]
+             PROVIDER_TRANSPORT, PROVIDER_HANDSHAKE]
 
 PROVIDER_LABELS = {
     PROVIDER_PQM4: "pqm4 (Cortex-M assembly)",
@@ -69,6 +70,7 @@ PROVIDER_LABELS = {
     PROVIDER_MBEDTLS: "Mbed TLS PSA",
     PROVIDER_RNG: "RNG sources",
     PROVIDER_TRANSPORT: "TCP transport",
+    PROVIDER_HANDSHAKE: "WP5 secure-channel handshake",
 }
 
 # ---- schemes and operations ----------------------------------------------
@@ -85,6 +87,11 @@ CLASSIC_KEX_SCHEMES = ["ecdh-p256"]
 # Emitted by src/net_bench.c, one per payload size it exchanges.
 TRANSPORT_PAYLOAD_BYTES = [64, 1024, 1440, 2048, 4627, 4736]
 TRANSPORT_SCHEMES = [f"tcp-echo-{n}" for n in TRANSPORT_PAYLOAD_BYTES]
+# Emitted by src/handshake.c: one security-level profile per ML-KEM/ML-DSA
+# pairing (docs/wp5-protocol-spec.md SS2), not a provider x algorithm cell
+# like the rows above - a "scheme" here names the whole handshake, which is
+# why it has one op, not four.
+HANDSHAKE_SCHEMES = ["pqc-512", "pqc-768", "pqc-1024"]
 # Emitted by src/rng_bench.c; which ones exist depends on the image.
 RNG_SCHEME_CSPRNG = "zephyr-csprng"
 RNG_SCHEME_TRNG = "stm32-trng"
@@ -102,8 +109,10 @@ CLASSIC_OPS = ["keygen", "sign", "verify", "verify-reject", "sign-msg", "verify-
 CLASSIC_KEX_OPS = ["keygen", "derive"]
 RNG_OPS = ["gen32"]
 TRANSPORT_OPS = ["roundtrip"]
+HANDSHAKE_OPS = ["connect"]
 ALL_OPS = ["keygen", "encap", "decap", "decap-reject", "sign", "verify",
-           "verify-reject", "sign-msg", "verify-msg", "derive", "gen32", "roundtrip"]
+           "verify-reject", "sign-msg", "verify-msg", "derive", "gen32", "roundtrip",
+           "connect"]
 
 # Which RNG source each provider draws from, and how many 32-byte-equivalent
 # draws each operation makes (FIPS 203: keygen d||z = 64 B, encaps m = 32 B;
@@ -158,6 +167,8 @@ def kind(scheme: str) -> str:
         return "transport"
     if scheme in RNG_SCHEMES:
         return "rng"
+    if scheme in HANDSHAKE_SCHEMES:
+        return "handshake"
     return "unknown"
 
 
@@ -166,6 +177,7 @@ def ops_for(scheme: str) -> list:
         "kem": KEM_OPS, "sign": SIGN_OPS, "classic": CLASSIC_OPS,
         "classic-kex": CLASSIC_KEX_OPS,
         "transport": TRANSPORT_OPS, "rng": RNG_OPS,
+        "handshake": HANDSHAKE_OPS,
     }.get(kind(scheme), []))
 
 
@@ -206,6 +218,8 @@ def provider_schemes(image: str) -> dict:
         out[PROVIDER_RNG] = rng
     if "net" in features:
         out[PROVIDER_TRANSPORT] = list(TRANSPORT_SCHEMES)
+    if "handshake" in features:
+        out[PROVIDER_HANDSHAKE] = list(HANDSHAKE_SCHEMES)
     return out
 
 
@@ -248,7 +262,7 @@ def reload() -> None:
     level = lambda s: int(s.rsplit("-", 1)[1])
     KEM_SCHEMES = sorted(sizes_doc["kem"], key=level)
     SIGN_SCHEMES = sorted(sizes_doc["sign"], key=level)
-    ALL_SCHEMES = KEM_SCHEMES + SIGN_SCHEMES + CLASSIC_SCHEMES + CLASSIC_KEX_SCHEMES
+    ALL_SCHEMES = KEM_SCHEMES + SIGN_SCHEMES + CLASSIC_SCHEMES + CLASSIC_KEX_SCHEMES + HANDSHAKE_SCHEMES
 
     SIZES.clear()
     SIZES.update({s: dict(pk=z["pk"], sk=z["sk"], ct_or_sig=z["ct"])

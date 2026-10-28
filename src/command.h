@@ -18,12 +18,17 @@
  *                                            iters 0/omitted = per-op default
  *                ALL [iters]                 the full autorun sequence
  *                KAT                         known-answer tests (IMAGE=kat only)
+ *                NET                         (net images) interface up and LEFT up,
+ *                                            '#' status block incl. MAC counters
+ *                PING <a.b.c.d> [count]      (net images) ICMPv4 echo FROM the
+ *                                            board; OK replies=<n>
  *                BYE                         leave command mode (back to idle)
  *
  *                OK rows=<n>                 success
  *                ERR <code> <text>           1 unknown command, 2 unknown provider,
  *                                            3 provider failed to start, 4 no rows,
- *                                            5 KAT failed or unavailable, 6 bad argument
+ *                                            5 KAT failed or unavailable, 6 bad argument,
+ *                                            7 network diagnostic could not run
  *
  *              Lifecycle:
  *                boot     "# ready: send CMD within <ms> ms", then waits

@@ -1,0 +1,135 @@
+// 03 - Build pipeline: from sources and images.json to a flashable image.
+// Render: python docs/architecture/render.py
+digraph build_pipeline {
+    graph [fontname="Helvetica", fontsize=12, rankdir=LR,
+           bgcolor="white", pad=0.3, nodesep=0.3, ranksep=0.6, newrank=true,
+           label=<<B>Build pipeline - one image, every scheme</B>>, labelloc=t];
+    node  [fontname="Helvetica", fontsize=11, shape=box,
+           style="rounded,filled", penwidth=1.2, margin="0.12,0.06",
+           fillcolor="#E8F1FB", color="#2F6DB5"];
+    edge  [fontname="Helvetica", fontsize=9, color="#555555",
+           arrowsize=0.7];
+
+    // ------------------------------------------------------------ inputs
+    // Pinned upstream projects (manifest/west.yml): grey, dashed, untouched.
+    subgraph upstream {
+        node [fillcolor="#F2F2F2", color="#7A7A7A", style="rounded,filled,dashed"];
+
+        up_zephyr [label=<<B>zephyr/</B>  <FONT POINT-SIZE="9">west-pulled</FONT><BR/><FONT POINT-SIZE="9">v4.4 + its modules<BR/>(hal_stm32, cmsis, mbedtls)</FONT>>];
+        up_wolf   [label=<<B>wolfssl/</B>  <FONT POINT-SIZE="9">west-pulled</FONT><BR/><FONT POINT-SIZE="9">GPL-2.0, referenced</FONT>>];
+        up_pqm4   [label=<<B>pqm4/</B>  <FONT POINT-SIZE="9">west-pulled</FONT><BR/><FONT POINT-SIZE="9">only to REGENERATE pqc_core</FONT>>];
+    }
+
+    subgraph cluster_vendor {
+        label=<<B>Vendoring</B>  (offline, rare)>; labeljust=l;
+        style="rounded,filled"; fillcolor="#F7FBF7"; color="#3A8A4A";
+        node [fillcolor="#EAF6EC", color="#3A8A4A"];
+
+        vendor [label=<<B>vendor.py</B><BR/><FONT POINT-SIZE="9">resolve ~1145 symlinks,<BR/>hash every file, emit headers</FONT>>];
+        core_src [label=<<B>pqc_core/src/</B><BR/><FONT POINT-SIZE="9">byte-identical pqm4 sources</FONT>>];
+        core_gen [label=<<B>pqc_core/gen/</B><BR/><FONT POINT-SIZE="9">&lt;scheme&gt;_syms.h (rename)<BR/>pqc_registry.{c,h}, pqc_sizes.json</FONT>>];
+        upstream_md [label=<<B>UPSTREAM.md</B><BR/><FONT POINT-SIZE="9">SHA-256 per file</FONT>>,
+                     shape=note, fillcolor="#FFFBE6", color="#B59B2F", style=filled];
+    }
+
+    subgraph cluster_config {
+        label=<<B>Build inputs</B>  (tracked)>; labeljust=l;
+        style="rounded,filled"; fillcolor="#F5F9FE"; color="#2F6DB5";
+
+        cmdline [label=<<B>west build -b nucleo_h753zi .</B><BR/><FONT POINT-SIZE="9">-- -DIMAGE=&lt;name&gt; [-DPQC_CACHE=off]<BR/>[-DPQC_RELOCATE_LIB=.. -DPQC_RELOCATE_TO=ITCM|DTCM]</FONT>>,
+                 shape=box, style="filled", fillcolor="#2F6DB5", fontcolor="white", color="#2F6DB5"];
+        images [label=<<B>images.json</B><BR/><FONT POINT-SIZE="9">image -&gt; features<BR/>feature -&gt; conf + sources</FONT>>,
+                shape=note, style=filled, fillcolor="#FFFBE6", color="#B59B2F", penwidth=1.8];
+        kconf [label=<<B>prj.conf, Kconfig</B><BR/><FONT POINT-SIZE="9">bench protocol knobs</FONT>>];
+        board [label=<<B>boards/nucleo_h753zi.*</B><BR/><FONT POINT-SIZE="9">.conf + .overlay (PC8 trigger)</FONT>>];
+        conf [label=<<B>conf/*.conf</B><BR/><FONT POINT-SIZE="9">wolfssl, mbedtls, net, kat,<BR/>cache-off, relocate</FONT>>];
+        appsrc [label=<<B>src/</B><BR/><FONT POINT-SIZE="9">core: main bench bench_stats<BR/>command fault rng_bench<BR/>+ one source per feature</FONT>>];
+    }
+
+    // ------------------------------------------------------------ cmake
+    subgraph cluster_cmake {
+        label=<<B>CMake configure</B>>; labeljust=l;
+        style="rounded,filled"; fillcolor="#F5F9FE"; color="#2F6DB5";
+
+        top [label=<<B>CMakeLists.txt</B><BR/><FONT POINT-SIZE="9">resolve IMAGE, features, topdir<BR/>fail fast on unknown / removed image</FONT>>,
+             penwidth=1.8];
+        defs [label=<<B>compile definitions</B><BR/><FONT POINT-SIZE="9">PQC_FEATURE_&lt;X&gt;=0|1, PQC_IMAGE_NAME<BR/>PQC_BUILD_GIT / DIRTY / CC<BR/>PQC_PEER_IP / PORT (net)</FONT>>,
+              shape=note, style=filled, fillcolor="#FFFBE6", color="#B59B2F"];
+        glue [label=<<B>modules/pqm4_glue/CMakeLists.txt</B><BR/><FONT POINT-SIZE="9">via ZEPHYR_EXTRA_MODULES<BR/>refuses scripted RNG outside kat</FONT>>,
+              fillcolor="#EAF6EC", color="#3A8A4A"];
+    }
+
+    subgraph cluster_libs {
+        label=<<B>Libraries produced</B>>; labeljust=l;
+        style="rounded,filled"; fillcolor="#F7FBF7"; color="#3A8A4A";
+        node [fillcolor="#EAF6EC", color="#3A8A4A"];
+
+        lib_app [label=<<B>app</B><BR/><FONT POINT-SIZE="9">src/*.c for this image</FONT>>,
+                 fillcolor="#E8F1FB", color="#2F6DB5"];
+        lib_schemes [label=<<B>pqc_ml_kem_{512,768,1024}<BR/>pqc_ml_dsa_{44,65,87}</B><BR/><FONT POINT-SIZE="9">same sources, -include &lt;scheme&gt;_syms.h</FONT>>];
+        lib_shared [label=<<B>pqc_shared</B><BR/><FONT POINT-SIZE="9">keccak + fips202, unrenamed</FONT>>];
+        lib_reg [label=<<B>pqc_registry</B>>];
+        lib_glue [label=<<B>glue lib</B><BR/><FONT POINT-SIZE="9">hal_zephyr + exactly one randombytes</FONT>>];
+        lib_zephyr [label=<<B>Zephyr kernel + drivers<BR/>wolfCrypt, Mbed TLS</B>>,
+                    fillcolor="#F2F2F2", color="#7A7A7A", style="rounded,filled,dashed"];
+    }
+
+    // ------------------------------------------------------------ outputs
+    subgraph cluster_out {
+        label=<<B>build/&lt;image&gt;[-cacheoff]/zephyr/</B>>; labeljust=l;
+        style="rounded,filled"; fillcolor="#FFF9F2"; color="#C27C1E";
+        node [shape=note, style=filled, fillcolor="#FDF1E3", color="#C27C1E"];
+
+        elf [label=<<B>zephyr.elf / .hex</B>>];
+        map [label=<<B>zephyr.map</B>>];
+        dotconfig [label=<<B>.config</B>>];
+    }
+
+    flash  [label=<<B>west flash --runner openocd</B>>, fillcolor="#FBE3C6", color="#C27C1E"];
+    fprint [label=<<B>host: footprint.py</B><BR/><FONT POINT-SIZE="9">flash / RAM per library</FONT>>,
+            fillcolor="#F3ECFA", color="#7B4BA8"];
+    catalog [label=<<B>host: catalog.py</B><BR/><FONT POINT-SIZE="9">same image list in the app</FONT>>,
+             fillcolor="#F3ECFA", color="#7B4BA8"];
+    checkpy [label=<<B>scripts/check.py</B><BR/><FONT POINT-SIZE="9">vendor --check, ascii, pytest, ctest</FONT>>,
+             fillcolor="#F3ECFA", color="#7B4BA8"];
+
+    // ------------------------------------------------------------ edges
+    up_pqm4 -> vendor [label="python vendor.py"];
+    vendor -> core_src;
+    vendor -> core_gen;
+    vendor -> upstream_md;
+    upstream_md -> checkpy [style=dashed];
+
+    cmdline -> top;
+    images -> top  [label="features"];
+    images -> catalog [style=dashed];
+    kconf -> top;
+    board -> top;
+    conf -> top    [label="EXTRA_CONF_FILE\nper feature"];
+    appsrc -> top  [label="target_sources"];
+    top -> defs;
+    top -> glue    [label="PQC_FEATURE_PQM4 / KAT"];
+    top -> lib_app;
+    up_zephyr -> lib_zephyr [label="find_package(Zephyr)"];
+    up_wolf -> lib_zephyr   [label="wolf feature"];
+
+    core_src -> glue;
+    core_gen -> glue;
+    glue -> lib_schemes;
+    glue -> lib_shared;
+    glue -> lib_reg;
+    glue -> lib_glue;
+
+    lib_app -> elf;
+    lib_schemes -> elf;
+    lib_shared -> elf;
+    lib_reg -> elf;
+    lib_glue -> elf;
+    lib_zephyr -> elf;
+    defs -> lib_app [style=dotted, arrowhead=none];
+
+    elf -> flash;
+    map -> fprint;
+    elf -> map [style=invis];
+    elf -> dotconfig [style=invis];
+}

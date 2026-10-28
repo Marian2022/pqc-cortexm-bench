@@ -1,0 +1,82 @@
+// 05 - What one RUN command does on the board, down to a single timed call.
+// Example: RUN pqm4 ml-kem-768 * 100
+// Render: python docs/architecture/render.py
+digraph measurement_flow {
+    graph [fontname="Helvetica", fontsize=12, rankdir=TB,
+           bgcolor="white", pad=0.3, nodesep=0.4, ranksep=0.35, newrank=true,
+           compound=true,
+           label=<<B>Measurement flow - RUN &lt;provider&gt; &lt;scheme&gt; &lt;op&gt; [iters]</B>>, labelloc=t];
+    node  [fontname="Helvetica", fontsize=10, shape=box,
+           style="rounded,filled", penwidth=1.2, margin="0.12,0.05",
+           fillcolor="#E8F1FB", color="#2F6DB5"];
+    edge  [fontname="Helvetica", fontsize=9, color="#555555",
+           arrowsize=0.7];
+
+    host [label=<<B>host sends</B>  RUN pqm4 ml-kem-768 * 100>,
+          shape=box, style=filled, fillcolor="#7B4BA8", fontcolor="white", color="#7B4BA8"];
+
+    subgraph cluster_cmd {
+        label=<<B>command.c</B>  Command_HandleRun>; labeljust=l;
+        style="rounded,filled"; fillcolor="#F5F9FE"; color="#2F6DB5";
+
+        parse [label=<tokenize, 4-5 tokens, parse iterations<BR/><FONT POINT-SIZE="9">bad input -&gt; ERR 6</FONT>>];
+        pmatch [label=<for each provider in the image:<BR/>Bench_MatchesFilter(provider, name)<BR/><FONT POINT-SIZE="9">"*" matches all; none matched -&gt; ERR 2</FONT>>];
+    }
+
+    subgraph cluster_prov {
+        label=<<B>pqm4_bench.c</B>  provider-&gt;run(request)>; labeljust=l;
+        style="rounded,filled"; fillcolor="#F5F9FE"; color="#2F6DB5";
+
+        smatch [label=<for each registry scheme matching scheme filter<BR/>with at least one selected operation<BR/><FONT POINT-SIZE="9">stop early if Bench_IsAborted()</FONT>>];
+        gate [label=<<B>correctness gate</B><BR/><FONT POINT-SIZE="9">KEM: keypair, enc, dec, secrets equal,<BR/>tampered ct -&gt; different secret (implicit reject)<BR/>SIGN: sign, verify ok, tampered sig rejected</FONT>>,
+              fillcolor="#FFFBE6", color="#B59B2F"];
+        gok [label="gate\nPASS?", shape=diamond, style=filled, fillcolor="#FFFBE6", color="#B59B2F",
+             margin="0.02,0.02", fontsize=10];
+        skip [label=<SELFTEST FAIL (scheme) rc=N<BR/><FONT POINT-SIZE="9">scheme skipped, 0 rows</FONT>>,
+              fillcolor="#FBE4E4", color="#B53A3A"];
+        ops [label=<for each selected operation<BR/><FONT POINT-SIZE="9">keygen | re-key + tampered copy (setup, unmeasured)<BR/>| encap | decap | decap-reject</FONT>>];
+    }
+
+    subgraph cluster_bench {
+        label=<<B>bench.c</B>  Bench_MeasureOperation>; labeljust=l;
+        style="rounded,filled"; fillcolor="#EEF4FC"; color="#2F6DB5"; penwidth=1.6;
+
+        pre [label=<abort latched? -&gt; stop at row boundary<BR/>clamp iterations to PQC_BENCH_MAX_SAMPLES<BR/>copy board config into the row>];
+        marker [label=<PC8 double pulse (row marker)<BR/>begin heap probes, repaint unused stack>];
+        warm [label=<warm-up calls<BR/><FONT POINT-SIZE="9">PQC_BENCH_WARMUP_ITERATIONS (default 0)</FONT>>];
+
+        subgraph cluster_call {
+            label=<<B>Bench_TimeOneCall</B>  x N, while rc == 0>; labeljust=l;
+            style="rounded,filled"; fillcolor="#FFFFFF"; color="#C27C1E"; penwidth=1.6;
+            node [fillcolor="#FDF1E3", color="#C27C1E"];
+
+            t0 [label=<k_uptime_get()   PC8 high   [irq_lock]>];
+            c0 [label=<<B>CYCCNT start</B>>];
+            op [label=<<B>operation(context)</B><BR/><FONT POINT-SIZE="9">e.g. kem-&gt;enc(ct, ss, pk) via registry</FONT>>,
+                fillcolor="#FBE3C6", penwidth=1.8];
+            c1 [label=<<B>CYCCNT end</B>>];
+            t1 [label=<[irq_unlock]   PC8 low   k_uptime_get()<BR/><FONT POINT-SIZE="9">wrap-corrected delta -&gt; sample[i]</FONT>>];
+            cleanup [label=<optional cleanup_function<BR/><FONT POINT-SIZE="9">outside the window</FONT>>];
+        }
+
+        post [label=<scan stack high-water, end heap probes<BR/>BenchStats_Summarize: min mean p50 p95 p99 max CV>];
+    }
+
+    row [label=<<B>Bench_PrintRow</B><BR/><FONT POINT-SIZE="9">OP,pqm4,ml-kem-768,encap,480000000,1,1,4,...,rc,image,heap,warmup</FONT>>,
+         shape=note, style=filled, fillcolor="#FFFBE6", color="#B59B2F"];
+    reply [label=<<B>OK rows=n</B>   or   ERR 3 / ERR 4>,
+           shape=box, style=filled, fillcolor="#7B4BA8", fontcolor="white", color="#7B4BA8"];
+
+    host -> parse -> pmatch -> smatch -> gate -> gok;
+    gok -> skip [label="no"];
+    gok -> ops  [label="yes: SELFTEST PASS"];
+    skip -> smatch [label="next scheme", style=dashed, constraint=false];
+    ops -> pre [label="Bench_RunOperation"];
+    pre -> marker -> warm -> t0;
+    t0 -> c0 -> op -> c1 -> t1 -> cleanup;
+    cleanup -> t0 [label="next i", style=dashed, constraint=false];
+    cleanup -> post [ltail=cluster_call];
+    post -> row;
+    row -> ops [label="next op", style=dashed, constraint=false];
+    row -> reply [label="all providers done"];
+}

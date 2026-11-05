@@ -147,8 +147,6 @@ static byte wolf_bench_tampered_signature_buffer[PQC_REG_MAX_SIG];
 
 static int WolfBench_Run(const BenchProvider_Request_t *const request);
 static void WolfBench_ListCells(BenchProvider_CellVisitor_t visitor, void *user_context);
-static bool WolfBench_IsAnyOperationSelected(const char *const operation_filter, const char *const *const operations,
-                                             size_t operation_count);
 static int WolfBench_KemKeypairOperation(void *context);
 static int WolfBench_KemEncapsulateOperation(void *context);
 static int WolfBench_KemDecapsulateOperation(void *context);
@@ -226,8 +224,8 @@ static int WolfBench_Run(const BenchProvider_Request_t *const request)
       }
 
       if (Bench_MatchesFilter(request->scheme_filter, wolf_bench_kem_schemes[index].scheme_name) &&
-          WolfBench_IsAnyOperationSelected(request->operation_filter, wolf_bench_kem_operations,
-                                           ARRAY_SIZE(wolf_bench_kem_operations))) {
+          Bench_MatchesAnyFilter(request->operation_filter, wolf_bench_kem_operations,
+                                 ARRAY_SIZE(wolf_bench_kem_operations))) {
          rows += WolfBench_MeasureKem(&wolf_bench_kem_schemes[index], request);
       }
    }
@@ -237,8 +235,8 @@ static int WolfBench_Run(const BenchProvider_Request_t *const request)
       }
 
       if (Bench_MatchesFilter(request->scheme_filter, wolf_bench_sign_schemes[index].scheme_name) &&
-          WolfBench_IsAnyOperationSelected(request->operation_filter, wolf_bench_sign_operations,
-                                           ARRAY_SIZE(wolf_bench_sign_operations))) {
+          Bench_MatchesAnyFilter(request->operation_filter, wolf_bench_sign_operations,
+                                 ARRAY_SIZE(wolf_bench_sign_operations))) {
          rows += WolfBench_MeasureSign(&wolf_bench_sign_schemes[index], request);
       }
    }
@@ -263,19 +261,6 @@ static void WolfBench_ListCells(BenchProvider_CellVisitor_t visitor, void *user_
                  wolf_bench_sign_operations[operation_index], user_context);
       }
    }
-}
-
-static bool WolfBench_IsAnyOperationSelected(const char *const operation_filter, const char *const *const operations,
-                                             size_t operation_count)
-{
-   size_t index;
-
-   for (index = 0U; index < operation_count; index++) {
-      if (Bench_MatchesFilter(operation_filter, operations[index])) {
-         return true;
-      }
-   }
-   return false;
 }
 
 /* The operation callbacks run inside the measured window and therefore contain
@@ -491,9 +476,10 @@ static int WolfBench_MeasureKem(const WolfBench_KemScheme_t *const scheme, const
    }
 
    if (Bench_MatchesFilter(request->operation_filter, WOLF_BENCH_OP_KEYGEN)) {
-      (void)Bench_RunOperation(scheme->scheme_name, WOLF_BENCH_OP_KEYGEN, WolfBench_KemKeypairOperation, &kem_context,
-                               iterations, &stats);
-      rows++;
+      if (Bench_WasRowPrinted(Bench_RunOperation(scheme->scheme_name, WOLF_BENCH_OP_KEYGEN,
+                                                 WolfBench_KemKeypairOperation, &kem_context, iterations, &stats))) {
+         rows++;
+      }
    }
 
    /* The keygen loop left its own last key in place; re-establish a key, a
@@ -514,19 +500,25 @@ static int WolfBench_MeasureKem(const WolfBench_KemScheme_t *const scheme, const
    wolf_bench_tampered_ciphertext_buffer[0] ^= WOLF_BENCH_TAMPER_MASK;
 
    if (Bench_MatchesFilter(request->operation_filter, WOLF_BENCH_OP_ENCAP)) {
-      (void)Bench_RunOperation(scheme->scheme_name, WOLF_BENCH_OP_ENCAP, WolfBench_KemEncapsulateOperation,
-                               &kem_context, iterations, &stats);
-      rows++;
+      if (Bench_WasRowPrinted(Bench_RunOperation(scheme->scheme_name, WOLF_BENCH_OP_ENCAP,
+                                                 WolfBench_KemEncapsulateOperation, &kem_context, iterations,
+                                                 &stats))) {
+         rows++;
+      }
    }
    if (Bench_MatchesFilter(request->operation_filter, WOLF_BENCH_OP_DECAP)) {
-      (void)Bench_RunOperation(scheme->scheme_name, WOLF_BENCH_OP_DECAP, WolfBench_KemDecapsulateOperation,
-                               &kem_context, iterations, &stats);
-      rows++;
+      if (Bench_WasRowPrinted(Bench_RunOperation(scheme->scheme_name, WOLF_BENCH_OP_DECAP,
+                                                 WolfBench_KemDecapsulateOperation, &kem_context, iterations,
+                                                 &stats))) {
+         rows++;
+      }
    }
    if (Bench_MatchesFilter(request->operation_filter, WOLF_BENCH_OP_DECAP_REJECT)) {
-      (void)Bench_RunOperation(scheme->scheme_name, WOLF_BENCH_OP_DECAP_REJECT, WolfBench_KemDecapsulateRejectOperation,
-                               &kem_context, iterations, &stats);
-      rows++;
+      if (Bench_WasRowPrinted(Bench_RunOperation(scheme->scheme_name, WOLF_BENCH_OP_DECAP_REJECT,
+                                                 WolfBench_KemDecapsulateRejectOperation, &kem_context, iterations,
+                                                 &stats))) {
+         rows++;
+      }
    }
 
    wc_MlKemKey_Free(&wolf_bench_kem_key);
@@ -565,9 +557,10 @@ static int WolfBench_MeasureSign(const WolfBench_SignScheme_t *const scheme,
    }
 
    if (Bench_MatchesFilter(request->operation_filter, WOLF_BENCH_OP_KEYGEN)) {
-      (void)Bench_RunOperation(scheme->scheme_name, WOLF_BENCH_OP_KEYGEN, WolfBench_SignKeypairOperation, &sign_context,
-                               iterations, &stats);
-      rows++;
+      if (Bench_WasRowPrinted(Bench_RunOperation(scheme->scheme_name, WOLF_BENCH_OP_KEYGEN,
+                                                 WolfBench_SignKeypairOperation, &sign_context, iterations, &stats))) {
+         rows++;
+      }
    }
 
    /* Fresh key plus a signature made under it, and a tampered copy, so the
@@ -588,19 +581,22 @@ static int WolfBench_MeasureSign(const WolfBench_SignScheme_t *const scheme,
    wolf_bench_tampered_signature_buffer[0] ^= WOLF_BENCH_TAMPER_MASK;
 
    if (Bench_MatchesFilter(request->operation_filter, WOLF_BENCH_OP_SIGN)) {
-      (void)Bench_RunOperation(scheme->scheme_name, WOLF_BENCH_OP_SIGN, WolfBench_SignOperation, &sign_context,
-                               iterations, &stats);
-      rows++;
+      if (Bench_WasRowPrinted(Bench_RunOperation(scheme->scheme_name, WOLF_BENCH_OP_SIGN, WolfBench_SignOperation,
+                                                 &sign_context, iterations, &stats))) {
+         rows++;
+      }
    }
    if (Bench_MatchesFilter(request->operation_filter, WOLF_BENCH_OP_VERIFY)) {
-      (void)Bench_RunOperation(scheme->scheme_name, WOLF_BENCH_OP_VERIFY, WolfBench_VerifyOperation, &sign_context,
-                               iterations, &stats);
-      rows++;
+      if (Bench_WasRowPrinted(Bench_RunOperation(scheme->scheme_name, WOLF_BENCH_OP_VERIFY, WolfBench_VerifyOperation,
+                                                 &sign_context, iterations, &stats))) {
+         rows++;
+      }
    }
    if (Bench_MatchesFilter(request->operation_filter, WOLF_BENCH_OP_VERIFY_REJECT)) {
-      (void)Bench_RunOperation(scheme->scheme_name, WOLF_BENCH_OP_VERIFY_REJECT, WolfBench_VerifyRejectOperation,
-                               &sign_context, iterations, &stats);
-      rows++;
+      if (Bench_WasRowPrinted(Bench_RunOperation(scheme->scheme_name, WOLF_BENCH_OP_VERIFY_REJECT,
+                                                 WolfBench_VerifyRejectOperation, &sign_context, iterations, &stats))) {
+         rows++;
+      }
    }
 
    wc_MlDsaKey_Free(&wolf_bench_dsa_key);

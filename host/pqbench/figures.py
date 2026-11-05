@@ -4,8 +4,10 @@ Qt-free on purpose: the app embeds these Figures in its Results page, and the
 report writer saves the very same Figures as PNG/PDF. Built on
 matplotlib.figure.Figure (no pyplot), so they are safe off the main thread.
 
-Every figure keys its series on (provider, scheme): pqm4 and wolfCrypt both
-measure "ml-kem-768", and merging them would average two implementations.
+Every figure keys its series on (provider, scheme, variant): pqm4 and wolfCrypt
+both measure "ml-kem-768", and merging them would average two implementations -
+and the same cell measured with the cache on and off is two measurements, not
+two samples of one, so those are never merged either.
 """
 from __future__ import annotations
 
@@ -73,7 +75,13 @@ def _ms(row) -> float:
 
 
 def _average_by(rows, key_function) -> dict:
-    """key -> representative row values averaged over variants/repeats."""
+    """key -> the rows under that key, for a caller to average over REPEATS.
+
+    The key must already separate anything that must not be averaged together.
+    In particular it must include the cache variant: a run measuring cache on
+    and cache off produces two rows per cell, and their mean is a figure that
+    was never measured under either configuration.
+    """
     groups: dict = {}
     for row in rows:
         groups.setdefault(key_function(row), []).append(row)
@@ -88,18 +96,26 @@ def latency_by_scheme(results: list, op: str, style: Style) -> Figure:
     if not rows:
         return _empty(style, f"No successful '{op}' rows in this run")
     schemes = list(dict.fromkeys(r.scheme for r in rows))
-    providers = list(dict.fromkeys(r.provider for r in rows))
-    groups = _average_by(rows, lambda r: (r.provider, r.scheme))
+    series_keys = list(dict.fromkeys((r.provider, r.variant) for r in rows))
+    groups = _average_by(rows, lambda r: (r.provider, r.variant, r.scheme))
+    # Only name the variant when the run holds more than one, so a
+    # single-configuration run keeps its plain per-provider legend.
+    show_variant = len({variant for _, variant in series_keys}) > 1
     figure, axes = _figure(style)
-    width = 0.8 / max(len(providers), 1)
-    for p_index, provider in enumerate(providers):
+    width = 0.8 / max(len(series_keys), 1)
+    for s_index, (provider, variant) in enumerate(series_keys):
         values = []
         for scheme in schemes:
-            members = groups.get((provider, scheme), [])
+            members = groups.get((provider, variant, scheme), [])
             values.append(statistics.mean(_ms(m) for m in members) if members else 0.0)
-        positions = [i + (p_index - (len(providers) - 1) / 2) * width for i in range(len(schemes))]
-        axes.bar(positions, values, width=width * 0.92, label=catalog.provider_label(provider),
-                 color=PROVIDER_COLORS.get(provider, SERIES_COLORS[p_index % 8]))
+        positions = [i + (s_index - (len(series_keys) - 1) / 2) * width
+                     for i in range(len(schemes))]
+        label = catalog.provider_label(provider)
+        color = PROVIDER_COLORS.get(provider, SERIES_COLORS[s_index % 8])
+        if show_variant:
+            label += f" (cache {variant})"
+            color = SERIES_COLORS[s_index % 8]
+        axes.bar(positions, values, width=width * 0.92, label=label, color=color)
     axes.set_xticks(range(len(schemes)))
     axes.set_xticklabels(schemes, rotation=25, ha="right")
     axes.set_ylabel("median latency (ms)")
@@ -152,18 +168,19 @@ def pqc_vs_classical(results: list, style: Style) -> Figure:
     pairs = [("sign", "sign-msg" if has_msg else "sign"),
              ("verify", "verify-msg" if has_msg else "verify")]
     labels, series = [], {"sign": [], "verify": []}
-    groups = _average_by(rows, lambda r: (r.provider, r.scheme, r.op))
-    keys = list(dict.fromkeys((r.provider, r.scheme) for r in rows))
-    for provider, scheme in keys:
+    groups = _average_by(rows, lambda r: (r.provider, r.scheme, r.variant, r.op))
+    keys = list(dict.fromkeys((r.provider, r.scheme, r.variant) for r in rows))
+    show_variant = len({variant for _, _, variant in keys}) > 1
+    for provider, scheme, variant in keys:
         classic = scheme in catalog.CLASSIC_SCHEMES
         values = {}
         for base, classic_op in pairs:
             op = classic_op if classic else base
-            members = groups.get((provider, scheme, op), [])
+            members = groups.get((provider, scheme, variant, op), [])
             values[base] = statistics.mean(_ms(m) for m in members) if members else 0.0
         if not any(values.values()):
             continue
-        labels.append(f"{provider}\n{scheme}")
+        labels.append(f"{provider}\n{scheme}" + (f"\ncache {variant}" if show_variant else ""))
         for base in series:
             series[base].append(values[base])
     figure, axes = _figure(style, 10.0, 5.0)
@@ -205,17 +222,18 @@ def key_establishment(results: list, style: Style) -> Figure:
     if not rows:
         return _empty(style, "Measure ML-KEM and ECDH P-256 to see this chart")
 
-    groups = _average_by(rows, lambda r: (r.provider, r.scheme, r.op))
-    keys = list(dict.fromkeys((r.provider, r.scheme) for r in rows))
+    groups = _average_by(rows, lambda r: (r.provider, r.scheme, r.variant, r.op))
+    keys = list(dict.fromkeys((r.provider, r.scheme, r.variant) for r in rows))
+    show_variant = len({variant for _, _, variant in keys}) > 1
     labels, series = [], {"keygen": [], "peer": []}
-    for provider, scheme in keys:
+    for provider, scheme, variant in keys:
         values = {}
         for name, op in (("keygen", "keygen"), ("peer", peer_op[catalog.kind(scheme)])):
-            members = groups.get((provider, scheme, op), [])
+            members = groups.get((provider, scheme, variant, op), [])
             values[name] = statistics.mean(_ms(m) for m in members) if members else 0.0
         if not any(values.values()):
             continue
-        labels.append(f"{provider}\n{scheme}")
+        labels.append(f"{provider}\n{scheme}" + (f"\ncache {variant}" if show_variant else ""))
         for name in series:
             series[name].append(values[name])
     if not labels:

@@ -65,6 +65,24 @@ def owned_files() -> list:
             if not n.startswith(ASCII_EXCLUDE) and (ROOT / n).is_file()]
 
 
+def has_wsl_gcc() -> bool:
+    """Whether a WSL distro with gcc can actually be reached.
+
+    wsl.exe ships with Windows and stays on PATH even when no distro is
+    installed, so its presence proves nothing: asking it to run gcc is the
+    only reliable probe. Without this, a machine with neither a native nor a
+    WSL compiler reports the C tests as FAIL instead of SKIP, and check.py
+    then fails unconditionally - which would hide a real regression.
+    """
+    if shutil.which("wsl") is None:
+        return False
+    try:
+        return run(["wsl.exe", "-e", "sh", "-c", "command -v gcc"],
+                   timeout=30).returncode == 0
+    except (OSError, subprocess.SubprocessError):
+        return False
+
+
 def to_wsl_path(path: pathlib.Path) -> str:
     """C:\\a\\b -> /mnt/c/a/b (WSL's default automount layout)."""
     resolved = path.resolve()
@@ -152,9 +170,9 @@ def check_ctest() -> tuple:
     flags = ["-std=c11", "-O1", "-Wall", "-Wextra", "-Werror", "-Wundef",
              "-Wconversion", "-Isrc", "-Itests/host_c"]
     native = shutil.which("gcc") or shutil.which("clang")
-    use_wsl = native is None and shutil.which("wsl") is not None
+    use_wsl = native is None and has_wsl_gcc()
     if native is None and not use_wsl:
-        return SKIP, "no gcc/clang on PATH and no WSL - C tests NOT run"
+        return SKIP, "no gcc/clang on PATH and no WSL gcc - C tests NOT run"
 
     lines = []
     status = PASS

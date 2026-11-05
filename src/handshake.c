@@ -652,6 +652,12 @@ static const Handshake_PinnedKey_t handshake_pinned_keys[] = {
       {handshake_pinned_pqc_1024_public_key, sizeof(handshake_pinned_pqc_1024_public_key)},
 };
 
+/* Handshake_BuildContext() indexes handshake_pinned_keys[] with the
+ * handshake_profiles[] loop index, so a profile added without its pinned key
+ * would read past the end. Fail the build instead. */
+BUILD_ASSERT(ARRAY_SIZE(handshake_profiles) == ARRAY_SIZE(handshake_pinned_keys),
+             "every handshake profile needs exactly one pinned server key");
+
 /* Secrets are NOT zeroised between attempts - a wipe would land inside the
  * measured window on the next iteration's setup. Benchmark image only; do
  * not copy into product code (same deviation pqm4_bench.c records). */
@@ -725,9 +731,10 @@ static int Handshake_Run(const BenchProvider_Request_t *const request)
          continue;
       }
 
-      (void)Bench_RunOperation(profile->profileName, HANDSHAKE_OP_CONNECT, Handshake_ConnectOperation, &runContext,
-                               iterations, &stats);
-      rows++;
+      if (Bench_WasRowPrinted(Bench_RunOperation(profile->profileName, HANDSHAKE_OP_CONNECT, Handshake_ConnectOperation,
+                                                 &runContext, iterations, &stats))) {
+         rows++;
+      }
    }
 
    return rows;
@@ -882,7 +889,8 @@ static int Handshake_RunClientFlow(const Handshake_RunContext_t *const runContex
       return HANDSHAKE_ERR_CRYPTO_FAILED;
    }
    if ((psa_hash_clone(&transcriptOp, &snapshotOp) != PSA_SUCCESS) ||
-       (psa_hash_finish(&snapshotOp, transcriptHash1, sizeof(transcriptHash1), &digestLengthBytes) != PSA_SUCCESS)) {
+       (psa_hash_finish(&snapshotOp, transcriptHash1, sizeof(transcriptHash1), &digestLengthBytes) != PSA_SUCCESS) ||
+       (digestLengthBytes != HANDSHAKE_CRYPTO_HASH_BYTES)) {
       (void)psa_hash_abort(&transcriptOp);
       (void)psa_hash_abort(&snapshotOp);
       return HANDSHAKE_ERR_CRYPTO_FAILED;
@@ -924,7 +932,8 @@ static int Handshake_RunClientFlow(const Handshake_RunContext_t *const runContex
       return HANDSHAKE_ERR_CRYPTO_FAILED;
    }
    if ((psa_hash_clone(&transcriptOp, &snapshotOp) != PSA_SUCCESS) ||
-       (psa_hash_finish(&snapshotOp, transcriptHash2, sizeof(transcriptHash2), &digestLengthBytes) != PSA_SUCCESS)) {
+       (psa_hash_finish(&snapshotOp, transcriptHash2, sizeof(transcriptHash2), &digestLengthBytes) != PSA_SUCCESS) ||
+       (digestLengthBytes != HANDSHAKE_CRYPTO_HASH_BYTES)) {
       (void)psa_hash_abort(&transcriptOp);
       (void)psa_hash_abort(&snapshotOp);
       return HANDSHAKE_ERR_CRYPTO_FAILED;

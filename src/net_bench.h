@@ -2,7 +2,8 @@
  * File name:   net_bench.h
  *
  * Description: NetBench - Ethernet bring-up and bare TCP round-trip cost
- *              (images with the `net` feature: net-test, unified).
+ *              (images with the `net` feature: net-test, handshake-test,
+ *              unified).
  *
  * SPDX-License-Identifier: Apache-2.0
  ******************************************************************************/
@@ -32,6 +33,6 @@ void NetBench_Prepare(void);
  * addressing the stack actually applied - the same step every transport run
  * starts with. The interface is left up. Returns 0 when the link is up with an
  * IPv4 address, negative otherwise (diagnosed on the console). */
-int NetBench_BringUpLink(void);
+int NetBench_WaitForLink(void);
 
 #endif /* COMPARE_PQC_NET_BENCH_H_ */

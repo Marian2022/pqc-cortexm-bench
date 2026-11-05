@@ -126,10 +126,9 @@ int HandshakeCrypto_Sha256OfEmpty(uint8_t digest[HANDSHAKE_CRYPTO_HASH_BYTES])
 	 * object even in the degenerate zero-length case. */
    static const uint8_t emptyInput[1] = {0U};
    size_t digestLengthBytes = 0U;
-   psa_status_t psaStatus = psa_hash_compute(PSA_ALG_SHA_256, emptyInput, 0U, digest, HANDSHAKE_CRYPTO_HASH_BYTES,
-                                             &digestLengthBytes);
 
-   return (int)psaStatus;
+   return (int)psa_hash_compute(PSA_ALG_SHA_256, emptyInput, 0U, digest, HANDSHAKE_CRYPTO_HASH_BYTES,
+                                &digestLengthBytes);
 }
 
 /************************ Private Functions ***************************************/

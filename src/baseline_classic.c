@@ -412,8 +412,9 @@ static int BaselineClassic_MeasureAlgorithm(const BaselineClassic_Algorithm_t *c
 	 * Keygen destroys each new key in the cleanup hook, OUTSIDE the window:
 	 * key-slot bookkeeping is not part of key generation. */
    if (Bench_MatchesFilter(request->operation_filter, BASELINE_OP_KEYGEN)) {
-      (void)Bench_RunOperationEx(&keygen_operation, keygen_iterations, &stats);
-      rows++;
+      if (Bench_WasRowPrinted(Bench_RunOperationEx(&keygen_operation, keygen_iterations, &stats))) {
+         rows++;
+      }
    }
 
    /* Re-establish one key and both signatures for the remaining rows; the
@@ -434,29 +435,34 @@ static int BaselineClassic_MeasureAlgorithm(const BaselineClassic_Algorithm_t *c
    baseline_tampered_signature_buffer[0] ^= BASELINE_TAMPER_MASK;
 
    if (Bench_MatchesFilter(request->operation_filter, BASELINE_OP_SIGN)) {
-      (void)Bench_RunOperation(algorithm->scheme_name, BASELINE_OP_SIGN, BaselineClassic_SignOperation, &state,
-                               iterations, &stats);
-      rows++;
+      if (Bench_WasRowPrinted(Bench_RunOperation(algorithm->scheme_name, BASELINE_OP_SIGN,
+                                                 BaselineClassic_SignOperation, &state, iterations, &stats))) {
+         rows++;
+      }
    }
    if (Bench_MatchesFilter(request->operation_filter, BASELINE_OP_VERIFY)) {
-      (void)Bench_RunOperation(algorithm->scheme_name, BASELINE_OP_VERIFY, BaselineClassic_VerifyOperation, &state,
-                               iterations, &stats);
-      rows++;
+      if (Bench_WasRowPrinted(Bench_RunOperation(algorithm->scheme_name, BASELINE_OP_VERIFY,
+                                                 BaselineClassic_VerifyOperation, &state, iterations, &stats))) {
+         rows++;
+      }
    }
    if (Bench_MatchesFilter(request->operation_filter, BASELINE_OP_VERIFY_REJECT)) {
-      (void)Bench_RunOperation(algorithm->scheme_name, BASELINE_OP_VERIFY_REJECT, BaselineClassic_VerifyRejectOperation,
-                               &state, iterations, &stats);
-      rows++;
+      if (Bench_WasRowPrinted(Bench_RunOperation(algorithm->scheme_name, BASELINE_OP_VERIFY_REJECT,
+                                                 BaselineClassic_VerifyRejectOperation, &state, iterations, &stats))) {
+         rows++;
+      }
    }
    if (Bench_MatchesFilter(request->operation_filter, BASELINE_OP_SIGN_MESSAGE)) {
-      (void)Bench_RunOperation(algorithm->scheme_name, BASELINE_OP_SIGN_MESSAGE, BaselineClassic_SignMessageOperation,
-                               &state, iterations, &stats);
-      rows++;
+      if (Bench_WasRowPrinted(Bench_RunOperation(algorithm->scheme_name, BASELINE_OP_SIGN_MESSAGE,
+                                                 BaselineClassic_SignMessageOperation, &state, iterations, &stats))) {
+         rows++;
+      }
    }
    if (Bench_MatchesFilter(request->operation_filter, BASELINE_OP_VERIFY_MESSAGE)) {
-      (void)Bench_RunOperation(algorithm->scheme_name, BASELINE_OP_VERIFY_MESSAGE,
-                               BaselineClassic_VerifyMessageOperation, &state, iterations, &stats);
-      rows++;
+      if (Bench_WasRowPrinted(Bench_RunOperation(algorithm->scheme_name, BASELINE_OP_VERIFY_MESSAGE,
+                                                 BaselineClassic_VerifyMessageOperation, &state, iterations, &stats))) {
+         rows++;
+      }
    }
 
    /* PSA key slots are finite; the next command must not fail for a reason
@@ -769,8 +775,9 @@ static int BaselineClassic_MeasureAgreement(const BenchProvider_Request_t *const
    }
 
    if (Bench_MatchesFilter(request->operation_filter, BASELINE_OP_KEYGEN)) {
-      (void)Bench_RunOperationEx(&keygen_operation, iterations, &stats);
-      rows++;
+      if (Bench_WasRowPrinted(Bench_RunOperationEx(&keygen_operation, iterations, &stats))) {
+         rows++;
+      }
    }
 
    if (Bench_MatchesFilter(request->operation_filter, BASELINE_OP_DERIVE)) {
@@ -779,9 +786,10 @@ static int BaselineClassic_MeasureAgreement(const BenchProvider_Request_t *const
          printk("SETUP FAIL (%s re-key) rc=%d\n", BASELINE_ECDH_SCHEME_NAME, rc);
          return rows;
       }
-      (void)Bench_RunOperation(BASELINE_ECDH_SCHEME_NAME, BASELINE_OP_DERIVE, BaselineClassic_DeriveOperation, &state,
-                               iterations, &stats);
-      rows++;
+      if (Bench_WasRowPrinted(Bench_RunOperation(BASELINE_ECDH_SCHEME_NAME, BASELINE_OP_DERIVE,
+                                                 BaselineClassic_DeriveOperation, &state, iterations, &stats))) {
+         rows++;
+      }
       BaselineClassic_DestroyAgreementKeys(&state);
    }
 

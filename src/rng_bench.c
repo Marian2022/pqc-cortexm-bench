@@ -154,9 +154,10 @@ static int RngBench_Run(const BenchProvider_Request_t *const request)
          continue;
       }
 
-      (void)Bench_RunOperation(source->scheme_name, RNG_BENCH_OP_GEN32, source->operation_function, context, iterations,
-                               &stats);
-      rows++;
+      if (Bench_WasRowPrinted(Bench_RunOperation(source->scheme_name, RNG_BENCH_OP_GEN32, source->operation_function,
+                                                 context, iterations, &stats))) {
+         rows++;
+      }
    }
 
    return rows;

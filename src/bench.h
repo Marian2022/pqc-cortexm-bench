@@ -213,6 +213,17 @@ void Bench_PrintRow(const Bench_Stats_t *const stats);
 Bench_Status_t Bench_RunOperationEx(const Bench_Operation_t *const operation, uint32_t iteration_count,
                                     Bench_Stats_t *const stats);
 
+/* True when that status means a CSV row was actually printed. Nothing is
+ * printed when the arguments were rejected, or when the row was abandoned for
+ * an abort - and once the abort latch is set every further call returns
+ * immediately, so a provider that counted unconditionally would answer
+ * "OK rows=4" having printed none. Bench_RunOperationEx() decides to print on
+ * exactly this condition, so the rule lives here once. */
+static inline bool Bench_WasRowPrinted(Bench_Status_t status)
+{
+   return (status != BENCH_STATUS_INVALID_ARGUMENT) && (status != BENCH_STATUS_ABORTED);
+}
+
 /* Shorthand for the common case with no cleanup hook. */
 Bench_Status_t Bench_RunOperation(const char *const scheme_name, const char *const operation_name,
                                   Bench_OperationFunction_t operation_function, void *context, uint32_t iteration_count,
@@ -224,5 +235,10 @@ void Bench_PrintCsvHeader(void);
 /* True when `filter` selects `name`: NULL, "" and "*" select everything,
  * anything else must match exactly. Shared by every provider's RUN handling. */
 bool Bench_MatchesFilter(const char *const filter, const char *const name);
+
+/* True when `filter` selects at least one of `names`. A provider uses this to
+ * skip a scheme whose every operation was filtered out - gate included - so a
+ * narrow RUN does not spend seconds proving schemes it will not measure. */
+bool Bench_MatchesAnyFilter(const char *const filter, const char *const *const names, size_t name_count);
 
 #endif /* COMPARE_PQC_BENCH_H_ */

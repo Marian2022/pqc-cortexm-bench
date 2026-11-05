@@ -108,8 +108,10 @@ class HandshakeServerStatus:
     connections: int = 0
     handshakes_completed: int = 0
     handshakes_failed: int = 0
-    last_error: str | None = None
-    error: str | None = None
+    # Why the last ATTEMPT failed, which the server survives...
+    last_handshake_error: str | None = None
+    # ...as against why the server could not BIND, which stops it entirely.
+    bind_error: str | None = None
     started_at: float | None = None
 
     @property
@@ -124,7 +126,7 @@ class HandshakeServerStatus:
         if self.state == STATE_STOPPED:
             return "stopped"
         if self.state == STATE_ERROR:
-            return f"error: {self.error}"
+            return f"error: {self.bind_error}"
         where = f"{self.host}:{self.port}"
         if self.state == STATE_LISTENING:
             return f"listening on {where} - waiting for the board"
@@ -176,7 +178,7 @@ class HandshakeServer:
             listener.settimeout(_POLL_TIMEOUT_S)
         except OSError as e:
             listener.close()
-            self._set(state=STATE_ERROR, error=str(e))
+            self._set(state=STATE_ERROR, bind_error=str(e))
             self._on_event(f"handshake server failed to bind {bind_host}:{bind_port}: {e}")
             return False
 
@@ -185,7 +187,7 @@ class HandshakeServer:
         bound_port = listener.getsockname()[1]
         self._listener = listener
         self._stop.clear()
-        self._set(state=STATE_LISTENING, error=None, peer=None, port=bound_port,
+        self._set(state=STATE_LISTENING, bind_error=None, peer=None, port=bound_port,
                   connections=0, handshakes_completed=0, handshakes_failed=0,
                   started_at=time.time())
         self._thread = threading.Thread(target=self._serve, name="handshake-server", daemon=True)
@@ -239,8 +241,20 @@ class HandshakeServer:
             except (HandshakeError, wire.WireError, OSError) as e:
                 with self._lock:
                     self._status.handshakes_failed += 1
-                    self._status.last_error = str(e)
+                    self._status.last_handshake_error = str(e)
                 self._on_event(f"handshake with {peer} failed: {e}")
+            except Exception as e:  # noqa: BLE001 - see below
+                # Anything the protocol path can still raise - a pqcrypto
+                # error, a KeyError on an unknown module name - must be
+                # counted and logged like any other failed attempt. Letting
+                # it escape would kill the accept thread, skip
+                # _close_listener() and leave status() reporting 'connected'
+                # for a server that is gone, which is exactly what this
+                # module promises not to do.
+                with self._lock:
+                    self._status.handshakes_failed += 1
+                    self._status.last_handshake_error = f"{type(e).__name__}: {e}"
+                self._on_event(f"handshake with {peer} failed: {type(e).__name__}: {e}")
             finally:
                 conn.close()
 

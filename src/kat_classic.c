@@ -153,8 +153,12 @@ static int KatClassic_RunVector(const KatClassic_Vector_t *const vector)
    psa_status_t psa_status;
    int failures = 0;
 
+   /* Refuse rather than overflow - but fall through to the summary line, so
+    * every vector reports one "KAT ... (scheme)" line whatever went wrong. */
    if (vector->signature_length > sizeof(kat_classic_signature_buffer)) {
-      return KatClassic_Report(vector->scheme_name, "buffer", false, PSA_SUCCESS);
+      failures += KatClassic_Report(vector->scheme_name, "buffer", false, PSA_SUCCESS);
+      printk("KAT FAIL (%s) failures=%d\n", vector->scheme_name, failures);
+      return failures;
    }
 
    /* Sign with the imported private key: must reproduce the known answer. */

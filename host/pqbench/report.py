@@ -40,6 +40,7 @@ OP_PRETTY = {
     "verify": "Verification (hash interface)", "verify-reject": "Verification (tampered)",
     "sign-msg": "Signing (message interface)", "verify-msg": "Verification (message interface)",
     "gen32": "RNG: 32-byte draw", "roundtrip": "TCP echo round trip",
+    "derive": "Key agreement (one end)", "connect": "Handshake (full attempt)",
 }
 
 LIGHT_STYLE = figures.Style()
@@ -69,6 +70,37 @@ def _save_figure(figure, directory: pathlib.Path, name: str) -> str:
     figure.savefig(directory / f"{name}.png", dpi=150, facecolor=figure.get_facecolor())
     figure.savefig(directory / f"{name}.pdf", facecolor=figure.get_facecolor())
     return f"figures/{name}.png"
+
+
+def resolve_targets(paths, latest: bool = False, every: bool = False) -> list:
+    """Run directories named explicitly, plus the newest and/or all of them.
+
+    Shared by host/analyze.py and `pq_bench.py report` so the two front ends
+    cannot disagree about what --latest and --all select.
+    """
+    targets = list(paths)
+    runs = results_store.list_runs()
+    if latest and runs:
+        targets.append(runs[0].path)
+    if every:
+        targets += [r.path for r in runs]
+    return targets
+
+
+def write_reports(targets, log=print) -> int:
+    """Write a report per target. Returns how many failed.
+
+    A missing or unreadable run directory is reported and skipped, so one bad
+    path in a --all batch does not discard the reports for every other run.
+    """
+    failures = 0
+    for target in targets:
+        try:
+            log(f"wrote {write_report(target)}")
+        except (FileNotFoundError, OSError, ValueError) as e:
+            log(f"skipped {target}: {e}")
+            failures += 1
+    return failures
 
 
 def write_report(run_dir) -> pathlib.Path:
@@ -142,13 +174,18 @@ def write_report(run_dir) -> pathlib.Path:
                   "classical *message interface* rows for like-for-like work."]
         ops = [op for op in ("keygen", "sign", "verify", "sign-msg", "verify-msg")
                if any(r.op == op for r in signature_rows)]
+        # Keyed on the cache variant as well as the cell: a run measuring
+        # cache on and cache off holds two rows per cell, and their mean is a
+        # figure that was never measured under either configuration.
         groups: dict = {}
         for r in signature_rows:
-            groups.setdefault((r.provider, r.scheme), {}).setdefault(r.op, []).append(r.latency_ms)
-        rows = [[p, s] + [f"{statistics.mean(v[op]):.3f}" if op in v else "-" for op in ops]
-                for (p, s), v in groups.items()]
-        lines += [""] + _md_table(["Provider", "Scheme"] + ops, rows)
-        _write_csv(tables / "pqc_vs_classical.csv", ["provider", "scheme"] + ops, rows)
+            groups.setdefault((r.provider, r.scheme, r.variant), {}).setdefault(
+                r.op, []).append(r.latency_ms)
+        rows = [[p, s, v] + [f"{statistics.mean(m[op]):.3f}" if op in m else "-" for op in ops]
+                for (p, s, v), m in groups.items()]
+        lines += [""] + _md_table(["Provider", "Scheme", "Cache"] + ops, rows)
+        _write_csv(tables / "pqc_vs_classical.csv",
+                   ["provider", "scheme", "variant"] + ops, rows)
         path = _save_figure(figures.pqc_vs_classical(results, LIGHT_STYLE), figure_dir,
                             "pqc_vs_classical")
         lines += ["", f"![PQC vs classical]({path})"]
@@ -167,13 +204,16 @@ def write_report(run_dir) -> pathlib.Path:
                   "`decap` for ML-KEM, `derive` for ECDH - so those two columns are the "
                   "like-for-like pair."]
         ops = [op for op in kex_ops if any(r.op == op for r in kex_rows)]
+        # Keyed on the cache variant too, for the reason given above.
         groups = {}
         for r in kex_rows:
-            groups.setdefault((r.provider, r.scheme), {}).setdefault(r.op, []).append(r.latency_ms)
-        rows = [[p, s] + [f"{statistics.mean(v[op]):.3f}" if op in v else "-" for op in ops]
-                for (p, s), v in groups.items()]
-        lines += [""] + _md_table(["Provider", "Scheme"] + ops, rows)
-        _write_csv(tables / "key_establishment.csv", ["provider", "scheme"] + ops, rows)
+            groups.setdefault((r.provider, r.scheme, r.variant), {}).setdefault(
+                r.op, []).append(r.latency_ms)
+        rows = [[p, s, v] + [f"{statistics.mean(m[op]):.3f}" if op in m else "-" for op in ops]
+                for (p, s, v), m in groups.items()]
+        lines += [""] + _md_table(["Provider", "Scheme", "Cache"] + ops, rows)
+        _write_csv(tables / "key_establishment.csv",
+                   ["provider", "scheme", "variant"] + ops, rows)
         path = _save_figure(figures.key_establishment(results, LIGHT_STYLE), figure_dir,
                             "key_establishment")
         lines += ["", f"![Key establishment]({path})"]

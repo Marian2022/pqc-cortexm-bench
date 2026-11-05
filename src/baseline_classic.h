@@ -4,7 +4,7 @@
  * Description: BaselineClassic - RSA-2048 and ECDSA P-256 reference
  *              measurements (thesis objective O3), taken through the same
  *              Bench harness as the PQC schemes (images with the `classic`
- *              feature: classic, unified).
+ *              feature: classic, kat, unified).
  *
  * SPDX-License-Identifier: Apache-2.0
  ******************************************************************************/

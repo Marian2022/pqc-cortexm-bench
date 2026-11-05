@@ -31,8 +31,8 @@
 /* SHA-256 digest / PRK / traffic-secret size throughout this module. */
 #define HANDSHAKE_CRYPTO_HASH_BYTES PSA_HASH_LENGTH(PSA_ALG_SHA_256)
 
-/* Longest label text this handshake uses ("s hs traffic" / "c ap traffic"),
- * so HkdfLabel's stack buffer can be sized without a magic number. */
+/* Bound on the label text ("s hs traffic", the longest this handshake uses, is
+ * 12 bytes), so HkdfLabel's stack buffer can be sized without a magic number. */
 #define HANDSHAKE_CRYPTO_MAX_LABEL_TEXT_BYTES 16U
 
 /************************ Public Function Declarations **************************/

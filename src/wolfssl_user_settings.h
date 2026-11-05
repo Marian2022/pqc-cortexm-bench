@@ -93,7 +93,7 @@
 #endif
 
 /* All three ML-KEM security levels, so one image covers the same KEM matrix as
- * the pqm4 SCHEME=all image.
+ * the pqm4 IMAGE=all image.
  *
  * The ML-DSA levels (44 / 65 / 87) are NOT forced here: they are inherited from
  * the wolfSSL defaults included above, which enable all three. src/wolf_bench.c

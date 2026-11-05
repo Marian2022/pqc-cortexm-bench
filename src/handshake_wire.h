@@ -30,10 +30,9 @@
 #define HANDSHAKE_WIRE_RANDOM_BYTES   32U
 #define HANDSHAKE_WIRE_FINISHED_BYTES 32U
 
-/* u24 cannot express more than this; the real messages are far smaller
- * (spec SS3's largest ServerHello is under 9 KiB), but a value this side of
- * the field's own ceiling can still never be truncation - it is definitely
- * malformed. */
+/* Ceiling of the u24 length field. Real messages are far smaller (spec SS3's
+ * largest ServerHello is under 9 KiB), so a body length above this could not
+ * have been carried by the field at all - malformed, never truncation. */
 #define HANDSHAKE_WIRE_MAX_BODY_BYTES 0x00FFFFFFUL
 
 /* Returned by every decode/encode function below. */

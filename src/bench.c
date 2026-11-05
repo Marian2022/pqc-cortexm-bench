@@ -91,8 +91,9 @@
 /* CONFIG_INIT_STACKS fill value (zephyr/kernel/thread.c). */
 #define STACK_FILL_BYTE 0xAAU
 
-/* Longest row: 3 names (61) + 6 cycle counts (120) + 10 small fields (110) +
- * image (32) + 22 separators - with headroom. */
+/* Longest row, worst case: 3 names (61) + 7 cycle counts (140) + 11 small
+ * fields (121) + "OP" (2) + image (32) + 22 separators = 378. A row that does
+ * not fit is truncated and warned about, never silently cut. */
 #define ROW_BUFFER_BYTES 384U
 
 #if defined(CONFIG_INIT_STACKS) && defined(CONFIG_THREAD_STACK_INFO)
@@ -428,8 +429,17 @@ Bench_Status_t Bench_MeasureOperation(const Bench_Operation_t *const operation, 
          first_cycles = cycles;
          is_first_timed = true;
       }
-      if ((operation_rc == 0) && (operation->cleanup_function != NULL)) {
-         operation_rc = operation->cleanup_function(operation->context);
+      /* Unconditional, so a call that failed part-way still releases
+       * whatever it did allocate - a partially successful keygen owns a
+       * key slot nobody else can reach. The operation's own status is the
+       * primary diagnostic, so a cleanup status is only adopted when the
+       * operation itself succeeded. */
+      if (operation->cleanup_function != NULL) {
+         int cleanup_rc = operation->cleanup_function(operation->context);
+
+         if ((operation_rc == 0) && (cleanup_rc != 0)) {
+            operation_rc = cleanup_rc;
+         }
       }
       stats->warmup_count++;
       if (operation_rc != 0) {
@@ -451,11 +461,18 @@ Bench_Status_t Bench_MeasureOperation(const Bench_Operation_t *const operation, 
       }
       collected_count++;
 
-      /* Cleanup runs even after the last iteration, so every call
-		 * leaves the same state behind. A failing operation does no
-		 * comparable work; stop rather than average it in. */
-      if ((operation_rc == 0) && (operation->cleanup_function != NULL)) {
-         operation_rc = operation->cleanup_function(operation->context);
+      /* Cleanup runs after EVERY call: the last one, and a failed one too,
+       * so every iteration leaves the same state behind and a call that
+       * failed after allocating still releases what it took. The
+       * operation's own status wins, because that is what the rc column
+       * reports. A failing operation does no comparable work, so the loop
+       * stops rather than averaging it in. */
+      if (operation->cleanup_function != NULL) {
+         int cleanup_rc = operation->cleanup_function(operation->context);
+
+         if ((operation_rc == 0) && (cleanup_rc != 0)) {
+            operation_rc = cleanup_rc;
+         }
       }
 
       /* Give a waiting host a chance to be heard part-way through a long
@@ -633,7 +650,7 @@ Bench_Status_t Bench_RunOperationEx(const Bench_Operation_t *const operation, ui
    Bench_Status_t status = Bench_MeasureOperation(operation, iteration_count, stats);
 
    /* Nothing was measured in these two cases, so there is no row to print. */
-   if ((status != BENCH_STATUS_INVALID_ARGUMENT) && (status != BENCH_STATUS_ABORTED)) {
+   if (Bench_WasRowPrinted(status)) {
       Bench_PrintRow(stats);
    }
    return status;
@@ -680,6 +697,21 @@ bool Bench_MatchesFilter(const char *const filter, const char *const name)
       return false;
    }
    return strcmp(filter, name) == 0;
+}
+
+bool Bench_MatchesAnyFilter(const char *const filter, const char *const *const names, size_t name_count)
+{
+   size_t index;
+
+   if (names == NULL) {
+      return false;
+   }
+   for (index = 0U; index < name_count; index++) {
+      if (Bench_MatchesFilter(filter, names[index])) {
+         return true;
+      }
+   }
+   return false;
 }
 
 /************************ Private Functions ***********************************/

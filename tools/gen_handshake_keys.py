@@ -17,10 +17,10 @@ run the server without regenerating anything; the public halves are pasted
 into src/handshake.c's handshake_pinned_keys[] by hand after running this
 (kept manual, rather than scripted, so that edit stays small and reviewable).
 
-This script itself is NOT tracked (tools/ is gitignored in this repo, same as
-tools/gen_classic_kat.py already is) - only its output is. Re-run it only if
-you want a different key; the committed one is already what src/handshake.c
-and host/pqbench/handshake_server.py agree on.
+tools/ is gitignored, so this script is force-added to git rather than ignored
+(git ls-files tools/ lists it). Re-run it only if you want a different key; the
+committed one is already what src/handshake.c and
+host/pqbench/handshake_server.py agree on.
 
 Run from the repo root:
 

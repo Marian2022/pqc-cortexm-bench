@@ -17,7 +17,7 @@ import sys
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 
-from pqbench import report, results_store  # noqa: E402
+from pqbench import report  # noqa: E402
 
 
 def main() -> int:
@@ -28,24 +28,11 @@ def main() -> int:
     p.add_argument("--all", action="store_true", help="every run in results/")
     args = p.parse_args()
 
-    targets = list(args.runs)
-    runs = results_store.list_runs()
-    if args.latest and runs:
-        targets.append(runs[0].path)
-    if args.all:
-        targets += [r.path for r in runs]
+    targets = report.resolve_targets(args.runs, args.latest, args.all)
     if not targets:
         p.error("name a run directory, or use --latest / --all")
 
-    status = 0
-    for target in targets:
-        try:
-            path = report.write_report(target)
-            print(f"wrote {path}")
-        except FileNotFoundError as e:
-            print(f"skipped {target}: {e}")
-            status = 1
-    return status
+    return 1 if report.write_reports(targets) else 0
 
 
 if __name__ == "__main__":

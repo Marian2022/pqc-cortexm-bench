@@ -277,6 +277,14 @@ class TestRunner:
                     finally:
                         sample = self.power.stop()
                     rows, problems = parse_rows(reply.lines, header)
+                    if sample is not None and len(rows) != 1:
+                        # The meter measured one command window, so it can
+                        # only be billed to a single row. Say so rather than
+                        # dropping a physical measurement silently.
+                        problems.append(
+                            f"energy sample discarded: the command produced "
+                            f"{len(rows)} rows, so {sample.energy_uj} uJ could not be "
+                            f"attributed to one of them")
                     for row in rows:
                         row.variant, row.repeat = variant, repeat
                         if sample is not None and len(rows) == 1:

@@ -426,6 +426,14 @@ static void Command_HandleRun(const Command_Config_t *const config, char *tokens
       }
    }
 
+   /* Already in command mode, so an interrupt request only ends this RUN
+    * early. The latch MUST be cleared here as well as after ALL: the host
+    * retries CMD until answered, the harness polls between iterations, so a
+    * late retry arriving during a RUN would otherwise leave the latch set and
+    * every later RUN or ALL in this session would measure nothing. */
+   (void)Command_TakeEnterRequest();
+   Bench_ClearAbort();
+
    if (!is_any_provider_matched) {
       printk("ERR %d unknown provider %s\n", COMMAND_ERROR_UNKNOWN_PROVIDER, tokens[1]);
    } else if ((rows == 0) && is_any_provider_failed) {

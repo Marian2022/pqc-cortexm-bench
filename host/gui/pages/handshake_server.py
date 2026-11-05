@@ -139,7 +139,7 @@ class HandshakeServerPage(Page):
         self.values["Board"].setText(status.peer or "-")
         self.values["Completed"].setText(str(status.handshakes_completed))
         self.values["Failed"].setText(str(status.handshakes_failed))
-        self.values["Last error"].setText(status.last_error or "-")
+        self.values["Last error"].setText(status.last_handshake_error or "-")
         self.values["Uptime"].setText(f"{status.uptime_s:.0f} s" if status.is_running else "-")
         self.start_button.setEnabled(not status.is_running)
         self.stop_button.setEnabled(status.is_running)

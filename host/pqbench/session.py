@@ -124,8 +124,18 @@ class BoardSession:
                 f"terminal, or this app's Console page) may be holding it.") from e
         self._serial.reset_input_buffer()
         if self._transcript_path is not None:
-            self._transcript = open(self._transcript_path, "a", encoding="utf-8",
-                                    newline="\n")
+            try:
+                self._transcript = open(self._transcript_path, "a", encoding="utf-8",
+                                        newline="\n")
+            except OSError as e:
+                # The port is already open at this point and __enter__ has not
+                # returned, so __exit__ will never run: close it here or it
+                # stays held and every retry reports "another program may be
+                # holding it", pointing away from the real cause.
+                self._serial.close()
+                self._serial = None
+                raise PortUnavailable(
+                    f"cannot open the transcript {self._transcript_path}: {e}") from e
         self._stop_reader.clear()
         self._reader = threading.Thread(target=self._read_loop, daemon=True,
                                         name=f"serial-{self.port}")

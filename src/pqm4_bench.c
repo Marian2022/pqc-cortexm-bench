@@ -53,6 +53,7 @@
 #define PQM4_BENCH_GATE_KEM_DECAPSULATE_FAILED  3
 #define PQM4_BENCH_GATE_KEM_SECRET_MISMATCH     4
 #define PQM4_BENCH_GATE_KEM_REJECT_NOT_IMPLICIT 5
+#define PQM4_BENCH_GATE_KEM_BUFFER_TOO_SMALL    6
 
 #define PQM4_BENCH_GATE_SIGN_KEYPAIR_FAILED    1
 #define PQM4_BENCH_GATE_SIGN_SIGN_FAILED       2
@@ -106,8 +107,6 @@ static const char *const pqm4_bench_sign_operations[] = {
 
 static int Pqm4Bench_Run(const BenchProvider_Request_t *const request);
 static void Pqm4Bench_ListCells(BenchProvider_CellVisitor_t visitor, void *user_context);
-static bool Pqm4Bench_IsAnyOperationSelected(const char *const operation_filter, const char *const *const operations,
-                                             size_t operation_count);
 static int Pqm4Bench_MeasureKem(const struct pqc_kem_impl *const kem, const BenchProvider_Request_t *const request);
 static int Pqm4Bench_MeasureSign(const struct pqc_sign_impl *const sign, const BenchProvider_Request_t *const request);
 static int Pqm4Bench_GateKem(const struct pqc_kem_impl *const kem);
@@ -148,8 +147,8 @@ static int Pqm4Bench_Run(const BenchProvider_Request_t *const request)
       const struct pqc_kem_impl *const kem = &pqc_kem_impls[index];
 
       if (Bench_MatchesFilter(request->scheme_filter, kem->name) &&
-          Pqm4Bench_IsAnyOperationSelected(request->operation_filter, pqm4_bench_kem_operations,
-                                           ARRAY_SIZE(pqm4_bench_kem_operations))) {
+          Bench_MatchesAnyFilter(request->operation_filter, pqm4_bench_kem_operations,
+                                 ARRAY_SIZE(pqm4_bench_kem_operations))) {
          rows += Pqm4Bench_MeasureKem(kem, request);
       }
    }
@@ -162,8 +161,8 @@ static int Pqm4Bench_Run(const BenchProvider_Request_t *const request)
       const struct pqc_sign_impl *const sign = &pqc_sign_impls[index];
 
       if (Bench_MatchesFilter(request->scheme_filter, sign->name) &&
-          Pqm4Bench_IsAnyOperationSelected(request->operation_filter, pqm4_bench_sign_operations,
-                                           ARRAY_SIZE(pqm4_bench_sign_operations))) {
+          Bench_MatchesAnyFilter(request->operation_filter, pqm4_bench_sign_operations,
+                                 ARRAY_SIZE(pqm4_bench_sign_operations))) {
          rows += Pqm4Bench_MeasureSign(sign, request);
       }
    }
@@ -190,21 +189,6 @@ static void Pqm4Bench_ListCells(BenchProvider_CellVisitor_t visitor, void *user_
    }
 }
 
-/* A scheme with no selected operation is skipped entirely, gate included, so a
- * filtered RUN does not spend seconds proving schemes it will not measure. */
-static bool Pqm4Bench_IsAnyOperationSelected(const char *const operation_filter, const char *const *const operations,
-                                             size_t operation_count)
-{
-   size_t index;
-
-   for (index = 0U; index < operation_count; index++) {
-      if (Bench_MatchesFilter(operation_filter, operations[index])) {
-         return true;
-      }
-   }
-   return false;
-}
-
 /**
  * @brief Gate and measure one KEM scheme.
  *
@@ -228,9 +212,10 @@ static int Pqm4Bench_MeasureKem(const struct pqc_kem_impl *const kem, const Benc
    }
 
    if (Bench_MatchesFilter(request->operation_filter, PQM4_BENCH_OP_KEYGEN)) {
-      (void)Bench_RunOperation(kem->name, PQM4_BENCH_OP_KEYGEN, Pqm4Bench_KemKeypairOperation, context, iterations,
-                               &stats);
-      rows++;
+      if (Bench_WasRowPrinted(Bench_RunOperation(kem->name, PQM4_BENCH_OP_KEYGEN, Pqm4Bench_KemKeypairOperation,
+                                                 context, iterations, &stats))) {
+         rows++;
+      }
    }
 
    /* The keygen loop replaced the key pair, so establish a matching pair
@@ -249,19 +234,23 @@ static int Pqm4Bench_MeasureKem(const struct pqc_kem_impl *const kem, const Benc
    pqm4_bench_tampered_ciphertext_buffer[0] ^= PQM4_BENCH_TAMPER_MASK;
 
    if (Bench_MatchesFilter(request->operation_filter, PQM4_BENCH_OP_ENCAP)) {
-      (void)Bench_RunOperation(kem->name, PQM4_BENCH_OP_ENCAP, Pqm4Bench_KemEncapsulateOperation, context, iterations,
-                               &stats);
-      rows++;
+      if (Bench_WasRowPrinted(Bench_RunOperation(kem->name, PQM4_BENCH_OP_ENCAP, Pqm4Bench_KemEncapsulateOperation,
+                                                 context, iterations, &stats))) {
+         rows++;
+      }
    }
    if (Bench_MatchesFilter(request->operation_filter, PQM4_BENCH_OP_DECAP)) {
-      (void)Bench_RunOperation(kem->name, PQM4_BENCH_OP_DECAP, Pqm4Bench_KemDecapsulateOperation, context, iterations,
-                               &stats);
-      rows++;
+      if (Bench_WasRowPrinted(Bench_RunOperation(kem->name, PQM4_BENCH_OP_DECAP, Pqm4Bench_KemDecapsulateOperation,
+                                                 context, iterations, &stats))) {
+         rows++;
+      }
    }
    if (Bench_MatchesFilter(request->operation_filter, PQM4_BENCH_OP_DECAP_REJECT)) {
-      (void)Bench_RunOperation(kem->name, PQM4_BENCH_OP_DECAP_REJECT, Pqm4Bench_KemDecapsulateRejectOperation, context,
-                               iterations, &stats);
-      rows++;
+      if (Bench_WasRowPrinted(Bench_RunOperation(kem->name, PQM4_BENCH_OP_DECAP_REJECT,
+                                                 Pqm4Bench_KemDecapsulateRejectOperation, context, iterations,
+                                                 &stats))) {
+         rows++;
+      }
    }
 
    return rows;
@@ -288,9 +277,10 @@ static int Pqm4Bench_MeasureSign(const struct pqc_sign_impl *const sign, const B
    }
 
    if (Bench_MatchesFilter(request->operation_filter, PQM4_BENCH_OP_KEYGEN)) {
-      (void)Bench_RunOperation(sign->name, PQM4_BENCH_OP_KEYGEN, Pqm4Bench_SignKeypairOperation, context, iterations,
-                               &stats);
-      rows++;
+      if (Bench_WasRowPrinted(Bench_RunOperation(sign->name, PQM4_BENCH_OP_KEYGEN, Pqm4Bench_SignKeypairOperation,
+                                                 context, iterations, &stats))) {
+         rows++;
+      }
    }
 
    /* The keygen loop replaced the key pair: sign once under the current key
@@ -310,18 +300,22 @@ static int Pqm4Bench_MeasureSign(const struct pqc_sign_impl *const sign, const B
    pqm4_bench_tampered_signature_buffer[0] ^= PQM4_BENCH_TAMPER_MASK;
 
    if (Bench_MatchesFilter(request->operation_filter, PQM4_BENCH_OP_SIGN)) {
-      (void)Bench_RunOperation(sign->name, PQM4_BENCH_OP_SIGN, Pqm4Bench_SignOperation, context, iterations, &stats);
-      rows++;
+      if (Bench_WasRowPrinted(Bench_RunOperation(sign->name, PQM4_BENCH_OP_SIGN, Pqm4Bench_SignOperation, context,
+                                                 iterations, &stats))) {
+         rows++;
+      }
    }
    if (Bench_MatchesFilter(request->operation_filter, PQM4_BENCH_OP_VERIFY)) {
-      (void)Bench_RunOperation(sign->name, PQM4_BENCH_OP_VERIFY, Pqm4Bench_VerifyOperation, context, iterations,
-                               &stats);
-      rows++;
+      if (Bench_WasRowPrinted(Bench_RunOperation(sign->name, PQM4_BENCH_OP_VERIFY, Pqm4Bench_VerifyOperation, context,
+                                                 iterations, &stats))) {
+         rows++;
+      }
    }
    if (Bench_MatchesFilter(request->operation_filter, PQM4_BENCH_OP_VERIFY_REJECT)) {
-      (void)Bench_RunOperation(sign->name, PQM4_BENCH_OP_VERIFY_REJECT, Pqm4Bench_VerifyRejectOperation, context,
-                               iterations, &stats);
-      rows++;
+      if (Bench_WasRowPrinted(Bench_RunOperation(sign->name, PQM4_BENCH_OP_VERIFY_REJECT,
+                                                 Pqm4Bench_VerifyRejectOperation, context, iterations, &stats))) {
+         rows++;
+      }
    }
 
    return rows;
@@ -344,7 +338,7 @@ static int Pqm4Bench_GateKem(const struct pqc_kem_impl *const kem)
        (kem->ct_bytes > sizeof(pqm4_bench_ciphertext_buffer))) {
       /* Registry declares objects larger than the static buffers can
 		 * hold; refuse rather than overflow. */
-      return PQM4_BENCH_GATE_KEM_SECRET_MISMATCH;
+      return PQM4_BENCH_GATE_KEM_BUFFER_TOO_SMALL;
    }
    if (kem->keypair(pqm4_bench_public_key_buffer, pqm4_bench_secret_key_buffer) != 0) {
       return PQM4_BENCH_GATE_KEM_KEYPAIR_FAILED;

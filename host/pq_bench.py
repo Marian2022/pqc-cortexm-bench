@@ -144,9 +144,14 @@ def cmd_measure(args) -> int:
                    label=args.label or "")
 
     def on_result(r):
+        # cyc_p50 is blank below 20 samples (rsa-2048 keygen runs once by
+        # default) and stack_bytes is blank in a build without stack info, so
+        # neither may be handed to a numeric format spec.
+        typical = f"{r.cyc_typical:>12,}"
+        stack = f"{r.stack_bytes:>7,}" if r.stack_bytes is not None else f"{'-':>7}"
         print(f"    {r.provider:10} {r.scheme:13} {r.op:13} "
-              f"p50={r.cyc_p50:>12,} cyc  {r.latency_ms:9.3f} ms  "
-              f"stack={r.stack_bytes:>7,} B  {'OK' if r.ok else f'rc={r.rc}'}", flush=True)
+              f"{typical} cyc  {r.latency_ms:9.3f} ms  "
+              f"stack={stack} B  {'OK' if r.ok else f'rc={r.rc}'}", flush=True)
 
     runner = TestRunner(_controller(args), port, args.baud,
                         on_progress=lambda i, n, label: print(f"\n[{i}/{n}] {label}", flush=True),
@@ -172,17 +177,10 @@ def cmd_runs(args) -> int:
 
 
 def cmd_report(args) -> int:
-    targets = list(args.runs)
-    runs = results_store.list_runs()
-    if args.latest and runs:
-        targets.append(runs[0].path)
-    if args.all:
-        targets += [r.path for r in runs]
+    targets = report_mod.resolve_targets(args.runs, args.latest, args.all)
     if not targets:
         raise SystemExit("name a run directory, or use --latest / --all")
-    for target in targets:
-        print(f"wrote {report_mod.write_report(target)}")
-    return 0
+    return 1 if report_mod.write_reports(targets) else 0
 
 
 def cmd_serve(args) -> int:

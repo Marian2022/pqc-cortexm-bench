@@ -112,8 +112,7 @@ static NetDiag_PingState_t net_diag_ping_state;
 
 static void NetDiag_ReadMacCounters(NetDiag_MacCounters_t *const counters);
 static void NetDiag_PrintMacCounters(const char *const label, const NetDiag_MacCounters_t *const counters);
-static uint32_t NetDiag_CounterDelta(const NetDiag_MacCounters_t *const before, uint32_t before_value,
-                                     uint32_t after_value);
+static uint32_t NetDiag_CounterDelta(bool clears_on_read, uint32_t before_value, uint32_t after_value);
 static void NetDiag_PrintLinkAddress(struct net_if *const iface);
 static enum net_verdict NetDiag_EchoReplyHandler(struct net_icmp_ctx *ctx, struct net_pkt *pkt,
                                                  struct net_icmp_ip_hdr *ip_hdr, struct net_icmp_hdr *icmp_hdr,
@@ -130,7 +129,7 @@ int NetDiag_ShowStatus(void)
    /* Prints "# net: link up, ip=... mask=... gw=... peer=..." on success and a
 	 * NET FAIL diagnosis otherwise. The interface is left up on purpose: the
 	 * point of this command is that the PC can ping the board afterwards. */
-   rc = NetBench_BringUpLink();
+   rc = NetBench_WaitForLink();
 
    if (iface != NULL) {
       printk("# net: admin=%s carrier=%s\n", net_if_is_up(iface) ? "up" : "DOWN",
@@ -166,7 +165,7 @@ int NetDiag_Ping(const char *const address, uint32_t count)
       printk("PING FAIL: '%s' is not a dotted-quad IPv4 address\n", address);
       return -EINVAL;
    }
-   if (NetBench_BringUpLink() != 0) {
+   if (NetBench_WaitForLink() != 0) {
       return -ENETDOWN; /* NetBench already printed why */
    }
 
@@ -223,11 +222,13 @@ int NetDiag_Ping(const char *const address, uint32_t count)
    printk("PING done: sent=%u received=%u lost=%u\n", (unsigned int)count, (unsigned int)replies,
           (unsigned int)(count - replies));
    if (after.is_available) {
-      const uint32_t tx_delta = NetDiag_CounterDelta(&before, before.tx_good_packets, after.tx_good_packets);
+      const bool clears_on_read = ((before.mmccr >> NET_DIAG_MMCCR_RSTONRD_BIT) & 1U) != 0U;
+      const uint32_t tx_delta =
+            NetDiag_CounterDelta(clears_on_read, before.tx_good_packets, after.tx_good_packets);
       const uint32_t rx_delta =
-            NetDiag_CounterDelta(&before, before.rx_unicast_good_packets, after.rx_unicast_good_packets);
+            NetDiag_CounterDelta(clears_on_read, before.rx_unicast_good_packets, after.rx_unicast_good_packets);
       const uint32_t crc_delta =
-            NetDiag_CounterDelta(&before, before.rx_crc_error_packets, after.rx_crc_error_packets);
+            NetDiag_CounterDelta(clears_on_read, before.rx_crc_error_packets, after.rx_crc_error_packets);
 
       printk("# ping: MAC counters moved by tx_good=+%u rx_unicast=+%u rx_crc_err=+%u during the ping\n",
              (unsigned int)tx_delta, (unsigned int)rx_delta, (unsigned int)crc_delta);
@@ -304,10 +305,9 @@ static void NetDiag_PrintMacCounters(const char *const label, const NetDiag_MacC
 
 /* MMC counters either accumulate or, with MMCCR.RSTONRD, clear on every read -
  * in which case the "after" read already IS the delta. */
-static uint32_t NetDiag_CounterDelta(const NetDiag_MacCounters_t *const before, uint32_t before_value,
-                                     uint32_t after_value)
+static uint32_t NetDiag_CounterDelta(bool clears_on_read, uint32_t before_value, uint32_t after_value)
 {
-   if (((before->mmccr >> NET_DIAG_MMCCR_RSTONRD_BIT) & 1U) != 0U) {
+   if (clears_on_read) {
       return after_value;
    }
    return after_value - before_value; /* unsigned: correct across a wrap */

@@ -35,8 +35,11 @@
  * stuck LED is obvious to the eye. */
 #define LED_PLAY_STEP_MS 120U
 
-#define LED_PLAY_BLINK_COUNT  3U
-#define LED_PLAY_BREATH_STEPS 3U
+#define LED_PLAY_BLINK_COUNT 3U
+
+/* Pause between animation cycles, as a multiple of one step, so the sequence
+   reads as a loop rather than running continuously. */
+#define LED_PLAY_CYCLE_PAUSE_STEPS 3U
 
 /************************ Private Variables ***********************************/
 
@@ -112,7 +115,7 @@ void LedPlay_Run(void)
          k_msleep(LED_PLAY_STEP_MS);
       }
 
-      k_msleep(LED_PLAY_STEP_MS * LED_PLAY_BREATH_STEPS);
+      k_msleep(LED_PLAY_STEP_MS * LED_PLAY_CYCLE_PAUSE_STEPS);
    }
 }
 

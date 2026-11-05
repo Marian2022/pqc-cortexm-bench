@@ -118,9 +118,12 @@ class EchoServer:
             self._on_event(f"echo server failed to bind {bind_host}:{bind_port}: {e}")
             return False
 
+        # bind_port may have been 0 (pick any free port, e.g. in tests);
+        # getsockname() reports what the OS actually assigned.
+        bound_port = listener.getsockname()[1]
         self._listener = listener
         self._stop.clear()
-        self._set(state=STATE_LISTENING, error=None, peer=None,
+        self._set(state=STATE_LISTENING, error=None, peer=None, port=bound_port,
                   connections=0, bytes_echoed=0, started_at=time.time())
         self._thread = threading.Thread(target=self._serve, name="echo-server",
                                         daemon=True)

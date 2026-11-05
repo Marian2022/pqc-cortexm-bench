@@ -4,7 +4,7 @@
  * Description: Mbed TLS / TF-PSA-Crypto tuning that Kconfig cannot reach.
  *
  *              Zephyr hard-codes two elliptic-curve knobs at their SLOWEST
- *              settings in modules/mbedtls/configs/config-tf-psa-crypto.h:
+ *              settings in zephyr/modules/mbedtls/configs/config-tf-psa-crypto.h:
  *
  *                MBEDTLS_ECP_WINDOW_SIZE       2   (minimum; 6 is the maximum)
  *                MBEDTLS_ECP_FIXED_POINT_OPTIM 0   (no base-point comb table)

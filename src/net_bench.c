@@ -2,7 +2,8 @@
  * File name:   net_bench.c
  *
  * Description: NetBench - Ethernet transport bring-up and bare TCP round-trip
- *              cost (images with the `net` feature: net-test, unified).
+ *              cost (images with the `net` feature: net-test, handshake-test,
+ *              unified).
  *
  *              Crypto-free: transport cost has to be known before PQ handshake
  *              latency means anything (WBS T5.1.4). Payload sizes bracket real
@@ -105,7 +106,6 @@ static const size_t net_bench_payload_sizes[] = {64U, 1024U, 1440U, 2048U, 4627U
 static int NetBench_Run(const BenchProvider_Request_t *const request);
 static void NetBench_ListCells(BenchProvider_CellVisitor_t visitor, void *user_context);
 static int NetBench_EchoOperation(void *context);
-static int NetBench_WaitForLink(void);
 static int NetBench_ConnectToPeer(int *const socket_fd);
 static void NetBench_PrintConnectDiagnostics(int rc, int error_number, int64_t elapsed_ms);
 static bool NetBench_FormatLabel(char *const label, size_t label_bytes, size_t payload_length_bytes);
@@ -145,9 +145,67 @@ void NetBench_Prepare(void)
    printk("# net: interface held down until the transport rows run\n");
 }
 
-int NetBench_BringUpLink(void)
+/**
+ * @brief Bring the default interface up, wait for the link and report its
+ *        addressing.
+ *
+ * @return 0 when the link is up with an IPv4 address, negative otherwise.
+ */
+int NetBench_WaitForLink(void)
 {
-   return NetBench_WaitForLink();
+   struct net_if *iface = net_if_get_default();
+   struct net_if_ipv4 *ipv4_config;
+   struct net_in_addr gateway_address;
+   char address_text[NET_IPV4_ADDR_LEN];
+   char netmask_text[NET_IPV4_ADDR_LEN];
+   char gateway_text[NET_IPV4_ADDR_LEN];
+   uint32_t poll_index;
+   int rc;
+
+   if (iface == NULL) {
+      printk("NET FAIL: no default interface (is the MAC enabled?)\n");
+      return -1;
+   }
+
+   /* Undo NetBench_Prepare(). -EALREADY just means it was never taken
+	 * down. */
+   rc = net_if_up(iface);
+   if ((rc != 0) && (rc != -EALREADY)) {
+      printk("NET FAIL: net_if_up rc=%d\n", rc);
+      return -1;
+   }
+
+   for (poll_index = 0U; poll_index < NET_BENCH_LINK_POLL_ATTEMPTS; poll_index++) {
+      if (net_if_is_up(iface)) {
+         break;
+      }
+      k_msleep(NET_BENCH_LINK_POLL_INTERVAL_MS);
+   }
+   if (!net_if_is_up(iface)) {
+      printk("NET FAIL: interface never came up after 10 s "
+             "(cable? link LED?)\n");
+      return -2;
+   }
+
+   ipv4_config = iface->config.ip.ipv4;
+   if ((ipv4_config == NULL) || (ipv4_config->unicast[0].ipv4.address.family != AF_INET)) {
+      printk("NET FAIL: no IPv4 address configured\n");
+      return -3;
+   }
+
+   /* Print the netmask and gateway the stack ACTUALLY applied, not what the
+	 * .conf asked for. If the mask is wrong the peer looks off-subnet, the
+	 * board ARPs for a gateway that does not exist, and connect() fails
+	 * locally - which looks identical to a peer-side firewall drop unless
+	 * these values are visible. */
+   gateway_address = net_if_ipv4_get_gw(iface);
+   (void)net_addr_ntop(AF_INET, &ipv4_config->unicast[0].ipv4.address.in_addr, address_text, sizeof(address_text));
+   (void)net_addr_ntop(AF_INET, &ipv4_config->unicast[0].netmask, netmask_text, sizeof(netmask_text));
+   (void)net_addr_ntop(AF_INET, &gateway_address, gateway_text, sizeof(gateway_text));
+
+   printk("# net: link up, ip=%s mask=%s gw=%s peer=%s:%d\n", address_text, netmask_text, gateway_text, PQC_PEER_IP,
+          PQC_PEER_PORT);
+   return 0;
 }
 
 /************************ Private Functions ***********************************/
@@ -220,9 +278,10 @@ static int NetBench_Run(const BenchProvider_Request_t *const request)
       printk("SELFTEST PASS (%s)\n", label);
 
       /* The row copies the label, so reusing the buffer is safe. */
-      (void)Bench_RunOperation(label, NET_BENCH_OP_ROUNDTRIP, NetBench_EchoOperation, &echo_context, iterations,
-                               &stats);
-      rows++;
+      if (Bench_WasRowPrinted(Bench_RunOperation(label, NET_BENCH_OP_ROUNDTRIP, NetBench_EchoOperation, &echo_context,
+                                                 iterations, &stats))) {
+         rows++;
+      }
    }
 
    (void)zsock_close(echo_context.socket_fd);
@@ -299,69 +358,6 @@ static int NetBench_EchoOperation(void *context)
    }
 
    return NET_BENCH_ECHO_OK;
-}
-
-/**
- * @brief Bring the default interface up, wait for the link and report its
- *        addressing.
- *
- * @return 0 when the link is up with an IPv4 address, negative otherwise.
- */
-static int NetBench_WaitForLink(void)
-{
-   struct net_if *iface = net_if_get_default();
-   struct net_if_ipv4 *ipv4_config;
-   struct net_in_addr gateway_address;
-   char address_text[NET_IPV4_ADDR_LEN];
-   char netmask_text[NET_IPV4_ADDR_LEN];
-   char gateway_text[NET_IPV4_ADDR_LEN];
-   uint32_t poll_index;
-   int rc;
-
-   if (iface == NULL) {
-      printk("NET FAIL: no default interface (is the MAC enabled?)\n");
-      return -1;
-   }
-
-   /* Undo NetBench_Prepare(). -EALREADY just means it was never taken
-	 * down. */
-   rc = net_if_up(iface);
-   if ((rc != 0) && (rc != -EALREADY)) {
-      printk("NET FAIL: net_if_up rc=%d\n", rc);
-      return -1;
-   }
-
-   for (poll_index = 0U; poll_index < NET_BENCH_LINK_POLL_ATTEMPTS; poll_index++) {
-      if (net_if_is_up(iface)) {
-         break;
-      }
-      k_msleep(NET_BENCH_LINK_POLL_INTERVAL_MS);
-   }
-   if (!net_if_is_up(iface)) {
-      printk("NET FAIL: interface never came up after 10 s "
-             "(cable? link LED?)\n");
-      return -2;
-   }
-
-   ipv4_config = iface->config.ip.ipv4;
-   if ((ipv4_config == NULL) || (ipv4_config->unicast[0].ipv4.address.family != AF_INET)) {
-      printk("NET FAIL: no IPv4 address configured\n");
-      return -3;
-   }
-
-   /* Print the netmask and gateway the stack ACTUALLY applied, not what the
-	 * .conf asked for. If the mask is wrong the peer looks off-subnet, the
-	 * board ARPs for a gateway that does not exist, and connect() fails
-	 * locally - which looks identical to a peer-side firewall drop unless
-	 * these values are visible. */
-   gateway_address = net_if_ipv4_get_gw(iface);
-   (void)net_addr_ntop(AF_INET, &ipv4_config->unicast[0].ipv4.address.in_addr, address_text, sizeof(address_text));
-   (void)net_addr_ntop(AF_INET, &ipv4_config->unicast[0].netmask, netmask_text, sizeof(netmask_text));
-   (void)net_addr_ntop(AF_INET, &gateway_address, gateway_text, sizeof(gateway_text));
-
-   printk("# net: link up, ip=%s mask=%s gw=%s peer=%s:%d\n", address_text, netmask_text, gateway_text, PQC_PEER_IP,
-          PQC_PEER_PORT);
-   return 0;
 }
 
 /**

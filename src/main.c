@@ -151,6 +151,10 @@ int main(void)
  * operation's own default. */
 static void App_RunAll(uint32_t iteration_count)
 {
+#if PQC_FEATURE_KAT
+   ARG_UNUSED(iteration_count);
+   (void)App_RunKnownAnswerTests();
+#else
    const BenchProvider_Request_t request = {
          .scheme_filter = NULL,
          .operation_filter = NULL,
@@ -158,11 +162,6 @@ static void App_RunAll(uint32_t iteration_count)
    };
    size_t index;
 
-#if PQC_FEATURE_KAT
-   ARG_UNUSED(request);
-   ARG_UNUSED(index);
-   (void)App_RunKnownAnswerTests();
-#else
    printk("# image: %s - %u provider(s)\n", PQC_IMAGE_NAME, (unsigned int)(ARRAY_SIZE(app_providers) - 1U));
    for (index = 0U; index < (ARRAY_SIZE(app_providers) - 1U); index++) {
       /* Each provider prints its own rows and diagnostics; a provider

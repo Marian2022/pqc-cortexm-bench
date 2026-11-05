@@ -55,12 +55,3 @@ class NullPowerController(PowerController):
 # WP2 (when the PPK2 arrives): implement this against the ppk2_api package. The
 # device toggles PC8 (bench-trigger) around each op; wire it to the PPK2 digital
 # input and integrate current between rising/falling edges for per-op energy.
-#
-# class PPK2Controller(PowerController):
-#     def __init__(self, port, voltage_mv=3300):
-#         ...
-#     def start(self):
-#         self.ppk2.start_measuring()
-#     def stop(self) -> PowerSample:
-#         samples = self.ppk2.get_samples()   # integrate over the trigger window
-#         ...

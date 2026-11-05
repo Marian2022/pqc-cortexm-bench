@@ -14,8 +14,8 @@ self-test rather than a suspiciously fast round trip.
 
 Then build the firmware pointing at this machine:
 
-  west build -b nucleo_h753zi . -d build/net -p always -- \
-      -DSCHEME=net-test -DPEER_IP=<this-pc-ip>
+  west build -b nucleo_h753zi . -d build/net-test -p always -- \
+      -DIMAGE=net-test -DPEER_IP=<this-pc-ip>
 
 Check first that the PC and the board are on the same subnet as
 conf/net.conf's static address (192.168.1.50/24 by default), and that the

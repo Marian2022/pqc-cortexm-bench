@@ -1,14 +1,36 @@
-# T2 (workspace / star) manifest.
-# This repo (pqc-cortexm-bench) is the manifest repo and holds ALL of my code.
-# Zephyr and pqm4 are pulled UNTOUCHED as pinned upstream projects (siblings in the west topdir).
+# west manifest for pqc-cortexm-bench.
 #
-#   west init -l pqc-cortexm-bench  # run from the workspace parent dir (use a dedicated dir in WSL)
-#   west update
+# TOPOLOGY: T2 (star, application is the manifest repo)
+# -----------------------------------------------------
+# The workspace topdir is the PARENT of this repo, so the pulled projects are
+# this repo's siblings, not its children:
 #
-# The in-repo glue module (modules/pqm4_glue) is registered via ZEPHYR_EXTRA_MODULES in
-# CMakeLists.txt, so no edits to zephyr/ are needed.
+#   pqc_workspace/          <- west topdir, holds .west/
+#     pqc-cortexm-bench/    <- this repo == manifest repo (self: path below)
+#     zephyr/ wolfssl/ pqm4/ modules/ bootloader/ tools/
 #
-# HARD RULE: never edit ../zephyr or ../pqm4. All changes live in this repo.
+# `self: path:` is what names this repo's directory inside the topdir, both for
+# `west init -l pqc-cortexm-bench` and for a bootstrap `west init -m <url>`,
+# which clones the manifest repo to <topdir>/<self.path>. Clone this repo as
+# `pqc-cortexm-bench` so the directory name and `self: path:` agree.
+#
+# WHY THE MANIFEST IS AT THE REPO ROOT (it used to be in manifest/)
+# ----------------------------------------------------------------
+# The old layout was in-tree: the repo root WAS the topdir, so the pulled
+# `zephyr/` sat inside this repo. That broke a root manifest - west registered
+# the topdir as a project, Zephyr scanned it as a module, found
+# <root>/zephyr/Kconfig (Zephyr's OWN Kconfig) and died with "recursive source
+# of zephyr/Kconfig". The manifest was moved into manifest/ to dodge that.
+#
+# Under T2 the ambiguity is gone: this repo contains no zephyr/ subdirectory,
+# so Zephyr's module scan finds nothing to recurse into and a root manifest is
+# the canonical arrangement. The workaround was also what BLOCKED T2 - west's
+# `init -l <dir>` sets topdir to the PARENT of the manifest directory, so
+# `west init -l manifest` could only ever make this repo the topdir.
+#
+# Our own code is registered through ZEPHYR_EXTRA_MODULES in CMakeLists.txt,
+# so nothing here needs to know about modules/pqm4_glue or modules/pqc_core.
+
 manifest:
   version: "0.13"
 
@@ -17,28 +39,35 @@ manifest:
       url-base: https://github.com/zephyrproject-rtos
     - name: mupq
       url-base: https://github.com/mupq
+    - name: wolfssl
+      url-base: https://github.com/wolfSSL
 
   projects:
-    # --- Zephyr, pinned. `import` pulls Zephyr's own required modules (hal_stm32,
-    #     cmsis, mbedtls, ...) at the versions Zephyr itself pins. Untouched. ---
+    # --- Zephyr, pinned. `import: true` pulls the modules Zephyr itself pins,
+    #     at Zephyr's own revisions, which is what the current tree already
+    #     contains. Untouched - never edit zephyr/. ---
     - name: zephyr
       remote: zephyrproject-rtos
-      revision: v4.4.0          # pin to a tag you validate; bump deliberately
-      import:
-        # Only pull the modules this project actually needs (keeps the tree small).
-        name-allowlist:
-          - cmsis
-          - hal_stm32
-          - mbedtls
-          - segger            # RTT (optional console/output backend)
+      revision: v4.4.0
+      import: true
 
-    # --- pqm4, pinned. Plain source project (NOT a Zephyr module); modules/pqm4_glue
-    #     compiles selected files out of it. Untouched.
-    #     submodules: true pulls pqm4's sub-repos (mupq common sources + test vectors,
-    #     hal). We ignore pqm4's libopencm3 bare-metal HAL - pqm4_glue replaces it. ---
+    # --- wolfSSL: the production TLS stack, used for the PQ TLS 1.3 work and
+    #     for comparing wolfCrypt's ML-KEM/ML-DSA against pqm4's hand-optimized
+    #     assembly. GPL-2.0, so it is REFERENCED here and gitignored - never
+    #     vendored into this repo (unlike the Apache/CC0 pqm4 sources). ---
+    - name: wolfssl
+      remote: wolfssl
+      revision: ff17d489d3932bd246c68e3d6c99f9549d59be31   # master @ 2026-08-24
+      path: wolfssl
+
+    # --- pqm4: needed only to REGENERATE modules/pqc_core (vendor.py). The
+    #     build itself reads the vendored copy, so a checkout is not required
+    #     to compile - but pinning it here keeps regeneration reproducible.
+    #     submodules: true pulls mupq (fips202.c and friends). ---
     - name: pqm4
       remote: mupq
-      revision: master          # replace with a specific commit SHA once validated
+      revision: cc2c1b992b602d285bd15991a566d5f17b34c1fa   # master @ 2026-06-19
+      path: pqm4
       submodules: true
 
   self:

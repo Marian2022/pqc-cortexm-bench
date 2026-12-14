@@ -1,92 +1,133 @@
 # SPDX-License-Identifier: Apache-2.0
 #
-# Compiles the glue + the SELECTED pqm4 scheme out of the untouched ../../../pqm4
-# tree. One scheme per firmware image, chosen by -DSCHEME=... at build time.
+# pqm4 glue: compiles the vendored pqm4 library (modules/pqc_core) as a run-time
+# registry of all six schemes, plus the platform contract pqm4 expects
+# (randombytes, HAL) and the on-device KATs.
 #
-# NOTE: pqm4 scheme directory names and impl subdir names differ across commits
-# (recent: mlkem/mldsa; older: kyber/dilithium; impls: m4fspeed/m4fstack/m4f/ref).
-# The maps below assume a recent layout - VERIFY against your pinned pqm4 commit
-# and adjust PQM4_DIR / PQM4_IMPL if a path doesn't exist.
+# Image selection happens in the top-level CMakeLists from images.json, which
+# sets PQC_FEATURE_PQM4 / PQC_FEATURE_KAT before this module is processed.
+# There is no per-scheme build any more: every pqm4 image carries all six
+# schemes, each namespaced by its generated rename header, and picks one at run
+# time through gen/pqc_registry.h.
+#
+# Sources are compiled from modules/pqc_core/src, where vendor.py resolved every
+# pqm4 symlink into a byte-identical real file (see pqc_core/UPSTREAM.md). pqm4
+# ships no portable-C implementation for these schemes; the two variants are
+# both Cortex-M assembly:
+#   default   ML-KEM m4fspeed, ML-DSA m4f
+#   LOWRAM    m4fstack for both (CONFIG_PQM4_GLUE_LOWRAM)
 
-if(NOT DEFINED SCHEME)
-  set(SCHEME "ml-kem-768" CACHE STRING "PQC scheme+level or classical baseline")
+set(PQC_CORE_DIR    "${CMAKE_CURRENT_SOURCE_DIR}/../pqc_core")
+set(PQC_CORE_SRC    "${PQC_CORE_DIR}/src")
+set(PQC_CORE_GEN    "${PQC_CORE_DIR}/gen")
+set(PQC_COMMON      "${PQC_CORE_SRC}/common")
+
+# Headers only (object sizes, registry types, KAT types) - safe to expose to
+# every image, including those that link no pqm4 code.
+zephyr_include_directories(
+  ${CMAKE_CURRENT_SOURCE_DIR}/include
+  ${CMAKE_CURRENT_SOURCE_DIR}/kat
+  ${PQC_CORE_GEN}
+)
+
+# A deterministic RNG in an image that benchmarks would publish numbers taken
+# under a predictable, non-representative entropy path. Refuse at build time.
+if(NOT CONFIG_PQM4_GLUE_RNG_CSPRNG AND NOT PQC_FEATURE_KAT)
+  message(FATAL_ERROR
+    "A scripted/deterministic randombytes() was selected for IMAGE=${IMAGE}, "
+    "which benchmarks. Deterministic RNGs are only allowed in IMAGE=kat.")
 endif()
 
-# Locate pqm4 as a sibling of the manifest repo in the west topdir.
-set(PQM4_ROOT "${WEST_TOPDIR}/pqm4" CACHE PATH "Path to untouched pqm4 checkout")
+if(NOT PQC_FEATURE_PQM4)
+  return()
+endif()
 
+if(NOT EXISTS "${PQC_COMMON}/fips202.c")
+  message(FATAL_ERROR
+    "Vendored pqm4 library missing (${PQC_COMMON}/fips202.c). Run:\n"
+    "  python modules/pqc_core/vendor.py")
+endif()
+
+# -------- glue: platform contract + KATs --------
 zephyr_library()
-zephyr_library_sources(
-  ${CMAKE_CURRENT_SOURCE_DIR}/pqc_glue.c
-  ${CMAKE_CURRENT_SOURCE_DIR}/hal_zephyr.c
-  ${CMAKE_CURRENT_SOURCE_DIR}/randombytes.c
-)
-zephyr_include_directories(${CMAKE_CURRENT_SOURCE_DIR}/include)
+zephyr_library_sources(${CMAKE_CURRENT_SOURCE_DIR}/hal_zephyr.c)
 
-# Portable-C fallback selects the 'clean'/'ref' impl instead of M4 asm.
-if(CONFIG_PQM4_GLUE_FORCE_PORTABLE_C)
-  set(_kem_impl  "clean")
-  set(_sign_impl "clean")
+# Exactly one randombytes() provider:
+#   CSPRNG         real Zephyr CSPRNG, seeded from the STM32 TRNG (benchmarks)
+#   NIST_SCRIPTED  replays fixed ACVP inputs (IMAGE=kat, official NIST KAT)
+#   SURF           pqm4 testvectors' deterministic PRNG (IMAGE=kat, digest)
+if(CONFIG_PQM4_GLUE_RNG_NIST_SCRIPTED)
+  zephyr_library_sources(
+    ${CMAKE_CURRENT_SOURCE_DIR}/randombytes_nistkat.c
+    ${CMAKE_CURRENT_SOURCE_DIR}/kat/nistkat.c
+  )
+elseif(CONFIG_PQM4_GLUE_RNG_SURF)
+  zephyr_library_sources(
+    ${CMAKE_CURRENT_SOURCE_DIR}/randombytes_kat.c
+    ${CMAKE_CURRENT_SOURCE_DIR}/kat/surfkat.c
+  )
+  zephyr_library_include_directories(${PQC_COMMON})   # fips202.h
 else()
-  set(_kem_impl  "m4fspeed")   # or m4fstack for the low-RAM variant
+  zephyr_library_sources(${CMAKE_CURRENT_SOURCE_DIR}/randombytes.c)
+endif()
+
+# -------- pick the pqm4 implementation variant --------
+if(CONFIG_PQM4_GLUE_LOWRAM)
+  set(_kem_impl  "m4fstack")
+  set(_sign_impl "m4fstack")
+else()
+  set(_kem_impl  "m4fspeed")
   set(_sign_impl "m4f")
 endif()
 
-# -------- map SCHEME -> {kind, pqm4 dir, impl, human name} --------
-set(_kind "")
-set(_pqdir "")
-set(_impl "")
+# pqm4 sources are warning-heavy; don't let them fail a -Werror Zephyr build.
+# -std=gnu17: pqm4 uses GNU C extensions (the `asm` keyword in matacc.h) that
+# Zephyr's default strict -std=c17 rejects. Appended after Zephyr's flag, so the
+# last -std wins for these libraries only.
+set(_pqc_warn -Wno-unused-function -Wno-unused-variable
+              -Wno-unused-but-set-variable -std=gnu17)
 
-if(SCHEME MATCHES "^ml-kem-(512|768|1024)$")
-  set(_kind "KEM")
-  set(_pqdir "crypto_kem/${SCHEME}/${_kem_impl}")
-  set(_impl ${_kem_impl})
-elseif(SCHEME MATCHES "^ml-dsa-(44|65|87)$")
-  set(_kind "SIGN")
-  set(_pqdir "crypto_sign/${SCHEME}/${_sign_impl}")
-  set(_impl ${_sign_impl})
-elseif(SCHEME STREQUAL "rsa-2048")
-  set(_kind "RSA")
-elseif(SCHEME STREQUAL "ecdsa-p256")
-  set(_kind "ECDSA")
-else()
-  message(FATAL_ERROR "Unknown SCHEME='${SCHEME}'. Use ml-kem-512|768|1024, "
-                      "ml-dsa-44|65|87, rsa-2048, ecdsa-p256.")
-endif()
+# Shared symmetric primitives: one copy, unrenamed, linked by every scheme.
+# Only the assembly permutation is compiled - keccakf1600.c would duplicate the
+# KeccakF1600_StatePermute symbol.
+zephyr_library_named(pqc_shared)
+zephyr_library_sources(${PQC_COMMON}/keccakf1600.S ${PQC_COMMON}/fips202.c)
+zephyr_library_include_directories(${PQC_COMMON})
+zephyr_library_compile_options(${_pqc_warn})
 
-zephyr_library_compile_definitions(PQC_SCHEME_NAME=\"${SCHEME}\")
-# Global so the app (src/main.c, src/baseline_classic.c) sees the selected kind too.
-zephyr_compile_definitions(SCHEME_KIND_${_kind})
-
-# -------- pull in the pqm4 scheme sources (PQC only) --------
-if(_kind STREQUAL "KEM" OR _kind STREQUAL "SIGN")
-  set(_scheme_path "${PQM4_ROOT}/${_pqdir}")
-  if(NOT EXISTS "${_scheme_path}")
-    message(FATAL_ERROR
-      "pqm4 scheme path not found: ${_scheme_path}\n"
-      "Check the impl name (m4fspeed/m4fstack/m4f/clean) and dir naming "
-      "(ml-kem-* vs kyber*) in your pinned pqm4 commit, then adjust this file.")
+# One library per scheme, compiled from the SAME vendored sources with that
+# scheme's generated rename header (-include), which namespaces its symbols.
+# That is what lets six schemes - which all define crypto_kem_keypair,
+# poly_ntt, indcpa_enc, ... - coexist in one link. The per-scheme library is
+# also what host/pqbench/footprint.py attributes flash and RAM to.
+foreach(_s ml-kem-512 ml-kem-768 ml-kem-1024 ml-dsa-44 ml-dsa-65 ml-dsa-87)
+  if(_s MATCHES "^ml-kem")
+    set(_v "${_kem_impl}")
+  else()
+    set(_v "${_sign_impl}")
   endif()
+  set(_p "${PQC_CORE_SRC}/${_s}/${_v}")
+  if(NOT EXISTS "${_p}")
+    message(FATAL_ERROR "vendored scheme missing: ${_p}")
+  endif()
+  string(REPLACE "-" "_" _lib "${_s}")
+  file(GLOB _sc "${_p}/*.c")
+  file(GLOB _sa "${_p}/*.S" "${_p}/*.s")
 
-  # Scheme C + assembly sources.
-  file(GLOB _scheme_c   "${_scheme_path}/*.c")
-  file(GLOB _scheme_asm "${_scheme_path}/*.S" "${_scheme_path}/*.s")
+  zephyr_library_named(pqc_${_lib})
+  zephyr_library_sources(${_sc} ${_sa})
+  # Our glue include dir FIRST so its randombytes.h wins: the platform
+  # contract is a plain `randombytes`, and any PQClean-derived header on the
+  # path would redirect it to PQCLEAN_randombytes, which nothing defines.
+  # Then the scheme dir, whose params.h/api.h must beat any sibling's.
+  zephyr_library_include_directories(
+    ${CMAKE_CURRENT_SOURCE_DIR}/include ${_p} ${PQC_COMMON})
+  zephyr_library_compile_options(
+    -include "${PQC_CORE_GEN}/${_s}_syms.h" ${_pqc_warn})
+endforeach()
 
-  # pqm4 shared primitives (Keccak/fips202 etc.). Compile the M4 asm Keccak when
-  # present; scheme sources include <fips202.h> from common/.
-  set(_common "${PQM4_ROOT}/common")
-  set(_common_srcs
-    ${_common}/fips202.c
-    ${_common}/randombytes.h   # header only; our randombytes.c provides the symbol
-  )
-  file(GLOB _keccak_asm "${_common}/keccakf1600.S")
-
-  zephyr_library_sources(${_scheme_c} ${_scheme_asm} ${_common}/fips202.c ${_keccak_asm})
-  zephyr_include_directories(${_scheme_path} ${_common})
-
-  # Match the flags pqm4 asm expects; Zephyr already sets the M7 arch flags.
-  zephyr_library_compile_options(-Wno-unused-function -Wno-unused-variable)
-endif()
-
-# Note: RSA/ECDSA (kind RSA/ECDSA) pull nothing from pqm4 - they build from
-# Zephyr's Mbed TLS module and are driven by src/baseline_classic.c.
+# The dispatch tables. Compiled with NO rename header - they refer to the
+# namespaced symbols directly.
+zephyr_library_named(pqc_registry)
+zephyr_library_sources(${PQC_CORE_GEN}/pqc_registry.c)
+zephyr_library_include_directories(${PQC_CORE_GEN})

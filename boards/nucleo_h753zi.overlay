@@ -8,13 +8,36 @@
  */
 
 / {
+	/* The gpio-leds binding carries the pin on a CHILD node, not on the parent,
+	 * so the trigger is a single-child gpio-leds group aliased for bench.c. */
+	bench_triggers {
+		compatible = "gpio-leds";
+		bench_trigger: trigger_0 {
+			/* PC8 on CN8 - free header pin, adjust to your wiring. */
+			gpios = <&gpioc 8 GPIO_ACTIVE_HIGH>;
+		};
+	};
+
 	aliases {
 		bench-trigger = &bench_trigger;
 	};
+};
 
-	bench_trigger: bench-trigger {
-		compatible = "gpio-leds";
-		/* PC8 on CN8 - free header pin, adjust to your wiring. */
-		gpios = <&gpioc 8 GPIO_ACTIVE_HIGH>;
-	};
+/*
+ * Turn on the USART3 hardware FIFO (16 bytes on H7).
+ *
+ * The command loop reads the console with uart_poll_in(), which takes bytes
+ * straight from the peripheral - there is no software receive buffer. Without
+ * a FIFO the peripheral holds exactly ONE byte, so a host sending "CMD" while
+ * a measured row is running loses all but the last character and the request
+ * can never be assembled. That is why interrupting a long autorun did not
+ * work: not stale firmware, just a one-byte receive register.
+ *
+ * A FIFO is the right fix here rather than interrupt-driven receive, because
+ * it buffers in hardware and raises no interrupt - nothing perturbs a measured
+ * window. src/bench.c drains it between iterations; see
+ * BENCH_ABORT_POLL_INTERVAL_MS.
+ */
+&usart3 {
+	fifo-enable;
 };

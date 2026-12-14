@@ -1,0 +1,36 @@
+# Host-side tooling for pqc-cortexm-bench: the PQC Bench app and the CLI.
+# Python 3.10+.   Install:  pip install -r host/requirements.txt
+
+# Talking to the board (serial capture, ST-LINK port detection).
+pyserial>=3.5
+
+# ML-KEM / ML-DSA for the WP5 host server (pqbench/handshake_server.py,
+# T5.4.1). Rust-backed (RustCrypto's ml-kem/ml-dsa crates via PyO3), with
+# prebuilt wheels for the common platforms - no local C/Rust toolchain
+# needed, unlike liboqs-python (not on PyPI, needs building liboqs first;
+# see the comment in the repo-root requirements.txt). Using a different
+# codebase from the firmware's vendored pqm4 here already gives the server
+# the independent-implementation property T5.4.2 asks for, short of a
+# liboqs-grade interop oracle.
+pqcrypto>=1.0
+
+# Charts, for the app's Results page and the figures in a run's report.
+# Reports and tables are plain Python - pandas and tabulate are no longer used.
+matplotlib>=3.7
+
+# The desktop app (host/pq_bench_gui.py). The engine and host/pq_bench.py work
+# without it, so skip it if you only need headless runs.
+PySide6>=6.5
+
+# --- development only -------------------------------------------------------
+# Needed to run the checks (python scripts/check.py) and to package the app
+# (python scripts/build_app.py). Not needed just to use the bench.
+pytest>=8.0
+pyinstaller>=6.0
+
+# Regenerates the classical known answers (tools/gen_classic_kat.py) and lets
+# `scripts/check.py katvec` confirm src/kat/classic_vectors.h still matches
+# them. It supplies the INDEPENDENT implementation those answers come from -
+# an expected answer produced by the code under test would prove nothing - so
+# it is a dev dependency, not a runtime one. Without it that check SKIPs.
+cryptography>=42.0

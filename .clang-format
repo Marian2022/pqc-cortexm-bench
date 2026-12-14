@@ -1,0 +1,112 @@
+# clang-format for pqc-cortexm-bench.
+#
+# Encodes the mechanical half of docs/coding-style.md: Linux brace placement
+# and a brace on every control statement (MISRA C:2012 Rule 15.6). The half
+# clang-format cannot check - naming, banner blocks, the MISRA deviation
+# table, "comments explain why" - stays in that document and in review.
+#
+# NOTE: indentation and wrapping have both been changed here and no longer
+# match docs/coding-style.md, which still says "tabs for indentation, 8-column
+# tab stops" and "lines wrap at 80 columns". This file is now the authority:
+# 3 spaces, no tabs, 120 columns. Update that document so the two agree.
+#
+# Scope: this file applies to code this project owns (src/, modules/pqm4_glue/,
+# tests/host_c/). modules/pqc_core/ carries its own DisableFormat config: it is
+# vendored pqm4 plus generated headers, and reformatting either would break the
+# byte-identical provenance recorded in modules/pqc_core/UPSTREAM.md.
+#
+# Requires clang-format 16 or newer (InsertNewlineAtEOF).
+# Option reference: https://clang.llvm.org/docs/ClangFormatStyleOptions.html
+#
+# SPDX-License-Identifier: Apache-2.0
+
+---
+Language: C
+BasedOnStyle: LLVM
+
+# --- Indentation and width ------------------------------------------------
+# Three spaces per level, never a tab character. UseTab: Never is the setting
+# that matters: without it clang-format would re-pack runs of spaces back into
+# tabs and the indent width would not hold.
+IndentWidth: 3
+TabWidth: 3
+UseTab: Never
+ColumnLimit: 120
+# Two levels, so a wrapped continuation is visibly deeper than a nested block.
+ContinuationIndentWidth: 6
+IndentCaseLabels: false
+IndentGotoLabels: false
+IndentPPDirectives: None
+
+# --- Braces ---------------------------------------------------------------
+# Linux: function bodies open on their own line, everything else on the same
+# line. InsertBraces supplies the braces MISRA Rule 15.6 requires on every
+# if / else / for / while, including one-liners.
+BreakBeforeBraces: Linux
+InsertBraces: true
+InsertNewlineAtEOF: true
+
+# --- Nothing collapses onto one line --------------------------------------
+# A body that has to be braced should also be visible on its own line.
+AllowShortBlocksOnASingleLine: Never
+AllowShortCaseLabelsOnASingleLine: false
+AllowShortEnumsOnASingleLine: false
+AllowShortFunctionsOnASingleLine: None
+AllowShortIfStatementsOnASingleLine: false
+AllowShortLoopsOnASingleLine: false
+
+# --- Spacing and alignment ------------------------------------------------
+AlignAfterOpenBracket: Align
+AlignConsecutiveMacros: AcrossComments
+AlignEscapedNewlines: Left
+AlignTrailingComments: true
+BitFieldColonSpacing: After
+DerivePointerAlignment: false
+PointerAlignment: Right
+SpaceBeforeParens: ControlStatementsExceptControlMacros
+
+# --- Comments -------------------------------------------------------------
+# Never reflow. The banner blocks are drawn to a fixed width and the prose
+# comments are wrapped by hand where the meaning breaks; re-wrapping both
+# would be churn that damages them.
+ReflowComments: false
+
+# --- Includes -------------------------------------------------------------
+# Never sorted. The documented group order (own header, libc, Zephyr, project)
+# is enforced by review, not here: pqm4 sources are compiled with -include
+# rename headers and are order-sensitive, and Zephyr disables include sorting
+# for the same class of reason (zephyrproject-rtos/zephyr#48520).
+SortIncludes: Never
+IncludeBlocks: Preserve
+
+# --- Zephyr macros --------------------------------------------------------
+# Iteration macros formatted as loops rather than as calls.
+ForEachMacros:
+  - 'ARRAY_FOR_EACH'
+  - 'ARRAY_FOR_EACH_PTR'
+  - 'FOR_EACH'
+  - 'FOR_EACH_FIXED_ARG'
+  - 'FOR_EACH_IDX'
+  - 'FOR_EACH_IDX_FIXED_ARG'
+  - 'K_SPINLOCK'
+  - 'STRUCT_SECTION_FOREACH'
+  - 'SYS_DLIST_FOR_EACH_CONTAINER'
+  - 'SYS_DLIST_FOR_EACH_NODE'
+  - 'SYS_SLIST_FOR_EACH_CONTAINER'
+  - 'SYS_SLIST_FOR_EACH_CONTAINER_SAFE'
+  - 'SYS_SLIST_FOR_EACH_NODE'
+  - 'SYS_SLIST_FOR_EACH_NODE_SAFE'
+IfMacros:
+  - 'CHECKIF'
+
+# Token-pasting and stringifying macros whose arguments must not be respaced -
+# a space inserted here changes what the preprocessor produces.
+WhitespaceSensitiveMacros:
+  - COND_CODE_0
+  - COND_CODE_1
+  - DT_FOREACH_PROP_ELEM_SEP
+  - IF_DISABLED
+  - IF_ENABLED
+  - LISTIFY
+  - STRINGIFY
+  - Z_STRINGIFY

@@ -1,0 +1,63 @@
+// 01 - System context: who talks to whom, over which physical link.
+// Render: python docs/architecture/render.py   (or: dot -Tsvg <file> -o <file>.svg)
+digraph system_context {
+    graph [fontname="Helvetica", fontsize=12, rankdir=LR,
+           bgcolor="white", pad=0.3, nodesep=0.45, ranksep=0.9, newrank=true,
+           label=<<B>pqc-cortexm-bench - system context</B>>, labelloc=t];
+    node  [fontname="Helvetica", fontsize=11, shape=box,
+           style="rounded,filled", penwidth=1.2, margin="0.15,0.08"];
+    edge  [fontname="Helvetica", fontsize=9, color="#555555",
+           arrowsize=0.7];
+
+    subgraph cluster_host {
+        label=<<B>Host PC</B> (Windows, repo .venv)>;
+        style="rounded,filled"; fillcolor="#FAF7FD"; color="#7B4BA8";
+
+        gui [label=<<B>PQC Bench app</B><BR/><FONT POINT-SIZE="9">host/pq_bench_gui.py (PySide6)</FONT>>,
+             fillcolor="#F3ECFA", color="#7B4BA8"];
+        cli [label=<<B>CLI</B><BR/><FONT POINT-SIZE="9">host/pq_bench.py</FONT>>,
+             fillcolor="#F3ECFA", color="#7B4BA8"];
+        engine [label=<<B>pqbench engine</B><BR/><FONT POINT-SIZE="9">host/pqbench/<BR/>build - flash - verify - measure - report</FONT>>,
+                fillcolor="#E6D9F5", color="#7B4BA8", penwidth=1.8];
+        tools [label=<<B>west + Zephyr SDK</B><BR/><FONT POINT-SIZE="9">cmake / ninja / arm-zephyr-eabi</FONT>>,
+               fillcolor="#F2F2F2", color="#7A7A7A", style="rounded,filled,dashed"];
+        openocd [label=<<B>OpenOCD</B><BR/><FONT POINT-SIZE="9">west flash --runner openocd</FONT>>,
+                 fillcolor="#F2F2F2", color="#7A7A7A", style="rounded,filled,dashed"];
+        echo [label=<<B>TCP echo server</B><BR/><FONT POINT-SIZE="9">pqbench/server.py (pq_bench.py serve)</FONT>>,
+              fillcolor="#F3ECFA", color="#7B4BA8"];
+        results [label=<<B>results/&lt;stamp&gt;/</B><BR/><FONT POINT-SIZE="9">primitives.csv, footprint.csv,<BR/>transcript, provenance.json, report</FONT>>,
+                 shape=folder, style=filled, fillcolor="#FFFBE6", color="#B59B2F"];
+    }
+
+    subgraph cluster_board {
+        label=<<B>NUCLEO-H753ZI</B>>;
+        style="rounded,filled"; fillcolor="#FFF9F2"; color="#C27C1E";
+
+        stlink [label=<<B>ST-LINK (on-board)</B><BR/><FONT POINT-SIZE="9">SWD debug + USB virtual COM port</FONT>>,
+                fillcolor="#FDF1E3", color="#C27C1E"];
+        mcu [label=<<B>STM32H753ZI</B><BR/><FONT POINT-SIZE="9">Cortex-M7 @ 480 MHz, 2 MB Flash / 1 MB SRAM<BR/>Zephyr firmware, -DIMAGE=&lt;name&gt;</FONT>>,
+             fillcolor="#FBE3C6", color="#C27C1E", penwidth=1.8];
+        pc8 [label=<<B>PC8</B><BR/><FONT POINT-SIZE="9">bench trigger GPIO</FONT>>,
+             fillcolor="#FDF1E3", color="#C27C1E"];
+        eth [label=<<B>Ethernet</B><BR/><FONT POINT-SIZE="9">RMII PHY, RJ45</FONT>>,
+             fillcolor="#FDF1E3", color="#C27C1E"];
+    }
+
+    ppk2 [label=<<B>PPK2 power analyser</B><BR/><FONT POINT-SIZE="9">planned (WP2) - PowerController seam</FONT>>,
+          fillcolor="#FFFFFF", color="#999999", style="rounded,dashed", fontcolor="#666666"];
+
+    gui -> engine;
+    cli -> engine;
+    engine -> tools   [label="build"];
+    engine -> openocd [label="flash"];
+    engine -> results [label="writes after\nevery command"];
+    openocd -> stlink [label="SWD"];
+    engine -> stlink  [dir=both, color="#2F6DB5", penwidth=1.6, fontcolor="#2F6DB5",
+                       label="UART 115200 8N1\nCMD ID INFO RUN MEM KAT BYE\n<- banner, CSV rows, OK / ERR"];
+    stlink -> mcu     [dir=both];
+    mcu -> pc8        [label="high around each\nmeasured call"];
+    mcu -> eth;
+    eth -> echo       [dir=both, label="TCP :5001\n(transport rows)"];
+    pc8 -> ppk2       [style=dashed, color="#999999", label="trigger"];
+    ppk2 -> engine    [style=dashed, color="#999999", label="energy_uj"];
+}

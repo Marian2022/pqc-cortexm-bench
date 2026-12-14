@@ -1,0 +1,85 @@
+{
+  "comment": "Single source of truth for firmware images. Read by CMakeLists.txt (select with -DIMAGE=<name>) and by host/pqbench/catalog.py. An image is a set of features; a feature brings its Kconfig overlays and sources. Adding an image is one entry here - nothing else lists image names.",
+  "default_image": "unified",
+  "images": {
+    "unified": {
+      "features": ["pqm4", "wolf", "classic", "net"],
+      "description": "Every provider in one image: pqm4 (all six schemes), wolfCrypt, Mbed TLS PSA and the TCP transport. The measurement instrument."
+    },
+    "all": {
+      "features": ["pqm4"],
+      "description": "pqm4 only, all six ML-KEM/ML-DSA schemes through the run-time registry."
+    },
+    "classic": {
+      "features": ["classic"],
+      "description": "Mbed TLS PSA only: RSA-2048 and ECDSA P-256 baselines."
+    },
+    "wolf-all": {
+      "features": ["wolf"],
+      "description": "wolfCrypt only: ML-KEM and ML-DSA, all levels."
+    },
+    "net-test": {
+      "features": ["net"],
+      "description": "Ethernet bring-up and bare TCP round-trip cost, no crypto."
+    },
+    "kat": {
+      "features": ["pqm4", "classic", "kat"],
+      "description": "Correctness only: official NIST ACVP vectors for all six pqm4 schemes plus classical known answers, under a scripted RNG. Never benchmarks."
+    },
+    "ledtest": {
+      "features": ["leds"],
+      "description": "Board bring-up light show, no crypto. Loops until reset."
+    },
+    "handshake-test": {
+      "features": ["pqm4", "net", "handshake"],
+      "description": "WP5 secure-channel handshake client (docs/wp5-protocol-spec.md); its peer is host/handshake_server.py on port 5001. Kept out of 'unified' while the handshake and echo servers share that port."
+    }
+  },
+  "removed_images": {
+    "ml-kem-512": "all",
+    "ml-kem-768": "all",
+    "ml-kem-1024": "all",
+    "ml-dsa-44": "all",
+    "ml-dsa-65": "all",
+    "ml-dsa-87": "all",
+    "rsa-2048": "classic",
+    "ecdsa-p256": "classic"
+  },
+  "features": {
+    "pqm4": {
+      "conf": [],
+      "sources": ["src/pqm4_bench.c"],
+      "description": "pqm4 registry: all six schemes, namespaced, selected at run time."
+    },
+    "wolf": {
+      "conf": ["conf/wolfssl.conf"],
+      "sources": ["src/wolf_bench.c"],
+      "description": "wolfCrypt ML-KEM / ML-DSA."
+    },
+    "classic": {
+      "conf": ["conf/mbedtls.conf"],
+      "sources": ["src/baseline_classic.c"],
+      "description": "Mbed TLS PSA RSA-2048 / ECDSA P-256."
+    },
+    "net": {
+      "conf": ["conf/net.conf"],
+      "sources": ["src/net_bench.c", "src/net_diag.c"],
+      "description": "Ethernet + TCP echo round trip, plus the NET / PING console diagnostics."
+    },
+    "kat": {
+      "conf": ["conf/kat.conf"],
+      "sources": ["src/kat_classic.c"],
+      "description": "Known-answer tests; replaces the CSPRNG with a scripted RNG."
+    },
+    "leds": {
+      "conf": [],
+      "sources": ["src/led_play.c"],
+      "description": "LED light play."
+    },
+    "handshake": {
+      "conf": ["conf/handshake.conf"],
+      "sources": ["src/handshake.c", "src/handshake_wire.c", "src/handshake_crypto.c"],
+      "description": "WP5 handshake client state machine: ML-KEM/ML-DSA via the pqm4 registry, HKDF-SHA256 key schedule via PSA."
+    }
+  }
+}

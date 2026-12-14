@@ -1,0 +1,2 @@
+# Firmware sources linked into test_bench_stats.c (repo-relative).
+src/bench_stats.c

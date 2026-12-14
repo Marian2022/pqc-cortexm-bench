@@ -1,0 +1,174 @@
+// 02 - Firmware layered architecture (static view of one image).
+// Which boxes are linked into an image is decided by images.json features;
+// the `unified` image links every box below except the KAT column.
+// Render: python docs/architecture/render.py
+digraph firmware_layers {
+    graph [fontname="Helvetica", fontsize=12, rankdir=TB,
+           bgcolor="white", pad=0.3, nodesep=0.3, ranksep=0.55, newrank=true,
+           compound=true,
+           label=<<B>Firmware - layered architecture</B>>, labelloc=t];
+    node  [fontname="Helvetica", fontsize=11, shape=box,
+           style="rounded,filled", penwidth=1.2, margin="0.12,0.06",
+           fillcolor="#E8F1FB", color="#2F6DB5"];
+    edge  [fontname="Helvetica", fontsize=9, color="#555555",
+           arrowsize=0.7];
+
+    // ---------------------------------------------------------------- L1
+    subgraph cluster_app {
+        label=<<B>Application</B>  src/>; labeljust=l;
+        style="rounded,filled"; fillcolor="#F5F9FE"; color="#2F6DB5";
+
+        main [label=<<B>main.c</B><BR/><FONT POINT-SIZE="9">boot banner, provider table,<BR/>autorun App_RunAll()</FONT>>];
+        command [label=<<B>command.c</B><BR/><FONT POINT-SIZE="9">UART command loop (polled)<BR/>CMD ID INFO MEM RUN ALL KAT BYE</FONT>>];
+        fault [label=<<B>fault.c</B><BR/><FONT POINT-SIZE="9">k_sys_fatal_error_handler<BR/>=== FAULT reason=N ===</FONT>>];
+    }
+
+    // ---------------------------------------------------------------- L2
+    subgraph cluster_harness {
+        label=<<B>Measurement harness</B>>; labeljust=l;
+        style="rounded,filled"; fillcolor="#F5F9FE"; color="#2F6DB5";
+
+        bench [label=<<B>bench.c</B><BR/><FONT POINT-SIZE="9">Bench_MeasureOperation / Bench_PrintRow<BR/>DWT CYCCNT timing, PC8 trigger (GPIO),<BR/>SCB-&gt;CCR cache state, stack paint,<BR/>heap probes, abort poll, CSV schema</FONT>>,
+               penwidth=1.8];
+        stats [label=<<B>bench_stats.c</B><BR/><FONT POINT-SIZE="9">min mean p50 p95 p99 max, CV<BR/>CYCCNT wrap reconstruction</FONT>>];
+        contract [label=<<B>BenchProvider_t</B>  <FONT POINT-SIZE="9">bench_provider.h</FONT><BR/><FONT POINT-SIZE="9">{ name, run(request), list_cells(visitor) }</FONT>>,
+                  shape=component, fillcolor="#D6E6F8"];
+    }
+
+    // ---------------------------------------------------------------- L3
+    subgraph cluster_providers {
+        label=<<B>Providers</B>  (selected by the image's features)>; labeljust=l;
+        style="rounded,filled"; fillcolor="#F5F9FE"; color="#2F6DB5";
+
+        p_pqm4    [label=<<B>pqm4_bench.c</B><BR/><FONT POINT-SIZE="9">"pqm4" - ML-KEM / ML-DSA x3<BR/>gate + 4 ops per scheme</FONT>>];
+        p_wolf    [label=<<B>wolf_bench.c</B><BR/><FONT POINT-SIZE="9">"wolfcrypt" - ML-KEM / ML-DSA</FONT>>];
+        p_classic [label=<<B>baseline_classic.c</B><BR/><FONT POINT-SIZE="9">"mbedtls" - rsa-2048, ecdsa-p256,<BR/>ecdh-p256</FONT>>];
+        p_rng     [label=<<B>rng_bench.c</B><BR/><FONT POINT-SIZE="9">"rng" - CSPRNG vs raw TRNG<BR/>(any image with crypto)</FONT>>];
+        p_net     [label=<<B>net_bench.c</B><BR/><FONT POINT-SIZE="9">"transport" - TCP round trip</FONT>>];
+    }
+
+    subgraph cluster_kat {
+        label=<<B>Correctness</B>  (IMAGE=kat only)>; labeljust=l;
+        style="rounded,filled,dashed"; fillcolor="#FBFBF3"; color="#B59B2F";
+
+        kat_pqc [label=<<B>nistkat.c / surfkat.c</B><BR/><FONT POINT-SIZE="9">NIST ACVP vectors, 6 schemes</FONT>>,
+                 fillcolor="#FFFBE6", color="#B59B2F"];
+        kat_classic [label=<<B>kat_classic.c</B><BR/><FONT POINT-SIZE="9">RFC 6979 ECDSA, RSA PKCS#1 v1.5</FONT>>,
+                     fillcolor="#FFFBE6", color="#B59B2F"];
+    }
+
+    // ---------------------------------------------------------------- L4
+    subgraph cluster_crypto {
+        label=<<B>Crypto libraries</B>>; labeljust=l;
+        style="rounded,filled"; fillcolor="#F7FBF7"; color="#3A8A4A";
+
+        registry [label=<<B>pqc_registry</B><BR/><FONT POINT-SIZE="9">gen/pqc_registry.{c,h}<BR/>pqc_kem_impls[], pqc_sign_impls[]</FONT>>,
+                  fillcolor="#EAF6EC", color="#3A8A4A"];
+        schemes [label=<<B>pqc_ml_kem_512 / 768 / 1024<BR/>pqc_ml_dsa_44 / 65 / 87</B><BR/><FONT POINT-SIZE="9">vendored pqm4 m4fspeed / m4f (or m4fstack)<BR/>one library each, namespaced by -include *_syms.h</FONT>>,
+                 fillcolor="#EAF6EC", color="#3A8A4A", penwidth=1.8];
+        shared [label=<<B>pqc_shared</B><BR/><FONT POINT-SIZE="9">keccakf1600.S + fips202.c</FONT>>,
+                fillcolor="#EAF6EC", color="#3A8A4A"];
+        wolfcrypt [label=<<B>wolfCrypt</B><BR/><FONT POINT-SIZE="9">wolfssl/ (GPL-2.0, upstream)</FONT>>,
+                   fillcolor="#F2F2F2", color="#7A7A7A", style="rounded,filled,dashed"];
+        mbedtls [label=<<B>Mbed TLS PSA</B><BR/><FONT POINT-SIZE="9">Zephyr module (upstream)</FONT>>,
+                 fillcolor="#F2F2F2", color="#7A7A7A", style="rounded,filled,dashed"];
+    }
+
+    subgraph cluster_glue {
+        label=<<B>pqm4 platform contract</B>  modules/pqm4_glue/>; labeljust=l;
+        style="rounded,filled"; fillcolor="#F7FBF7"; color="#3A8A4A";
+
+        rb [label=<<B>randombytes.c</B><BR/><FONT POINT-SIZE="9">randombytes() -&gt; sys_csrand_get()</FONT>>,
+            fillcolor="#EAF6EC", color="#3A8A4A"];
+        rbkat [label=<<B>randombytes_nistkat.c / _kat.c</B><BR/><FONT POINT-SIZE="9">scripted RNG, kat image only</FONT>>,
+               fillcolor="#FFFBE6", color="#B59B2F", style="rounded,filled,dashed"];
+        hal [label=<<B>hal_zephyr.c</B><BR/><FONT POINT-SIZE="9">hal_get_time, hal_send_str</FONT>>,
+             fillcolor="#EAF6EC", color="#3A8A4A"];
+    }
+
+    // ---------------------------------------------------------------- L5
+    subgraph cluster_zephyr {
+        label=<<B>Zephyr RTOS v4.4</B>  (upstream, untouched)>; labeljust=l;
+        style="rounded,filled,dashed"; fillcolor="#FAFAFA"; color="#7A7A7A";
+        node [fillcolor="#F2F2F2", color="#7A7A7A"];
+
+        z_kernel [label=<<B>kernel</B><BR/><FONT POINT-SIZE="9">thread, printk, k_uptime, fatal</FONT>>];
+        z_uart   [label=<<B>UART driver</B><BR/><FONT POINT-SIZE="9">uart_poll_in, console</FONT>>];
+        z_rand   [label=<<B>CSPRNG + entropy</B><BR/><FONT POINT-SIZE="9">sys_csrand_get, entropy_get_entropy</FONT>>];
+        z_gpio   [label=<<B>GPIO driver</B>>];
+        z_net    [label=<<B>net stack</B><BR/><FONT POINT-SIZE="9">sockets, Ethernet driver</FONT>>];
+    }
+
+    // ---------------------------------------------------------------- L6
+    subgraph cluster_hw {
+        label=<<B>STM32H753ZI hardware</B>>; labeljust=l;
+        style="rounded,filled"; fillcolor="#FFF9F2"; color="#C27C1E";
+        node [fillcolor="#FDF1E3", color="#C27C1E"];
+
+        hw_dwt  [label=<<B>DWT CYCCNT</B><BR/><FONT POINT-SIZE="9">32-bit cycle counter</FONT>>];
+        hw_scb  [label=<<B>SCB-&gt;CCR, DBGMCU</B><BR/><FONT POINT-SIZE="9">cache state, silicon rev</FONT>>];
+        hw_uart [label=<<B>USART</B><BR/><FONT POINT-SIZE="9">ST-LINK VCP</FONT>>];
+        hw_rng  [label=<<B>RNG</B><BR/><FONT POINT-SIZE="9">TRNG</FONT>>];
+        hw_gpio [label=<<B>GPIO PC8</B><BR/><FONT POINT-SIZE="9">trigger</FONT>>];
+        hw_eth  [label=<<B>ETH MAC</B>>];
+    }
+
+    // ---------------------------------------------------------------- edges
+    // Control flow (dark), realisation of the contract (blue, hollow head),
+    // platform use (light grey, does not shape the layout).
+    main -> command      [label="Command_Run(config)"];
+    command -> contract  [label="RUN: run(request)\nINFO: list_cells()"];
+    main -> contract     [label="autorun:\nrun() on each", style=dashed];
+    main -> kat_pqc      [label="KAT", color="#B59B2F", fontcolor="#8A7420"];
+    main -> kat_classic  [color="#B59B2F"];
+    command -> bench     [label="interrupt poll,\nabort latch", style=dotted];
+
+    contract -> p_pqm4    [arrowhead=onormal, style=dashed, color="#2F6DB5"];
+    contract -> p_wolf    [arrowhead=onormal, style=dashed, color="#2F6DB5"];
+    contract -> p_classic [arrowhead=onormal, style=dashed, color="#2F6DB5"];
+    contract -> p_rng     [arrowhead=onormal, style=dashed, color="#2F6DB5"];
+    contract -> p_net     [arrowhead=onormal, style=dashed, color="#2F6DB5"];
+
+    p_classic -> bench [ltail=cluster_providers, constraint=false, penwidth=1.6,
+                        label="every provider:\nBench_RunOperation", fontcolor="#1F4F87"];
+    bench -> stats;
+
+    p_pqm4 -> registry;
+    registry -> schemes [label="function pointers"];
+    schemes -> shared;
+    schemes -> rb       [label="randombytes()"];
+    kat_pqc -> registry [color="#B59B2F"];
+    kat_pqc -> rbkat    [color="#B59B2F", style=dashed, label="replaces rb"];
+    p_wolf -> wolfcrypt;
+    p_classic -> mbedtls;
+    kat_classic -> mbedtls [color="#B59B2F"];
+
+    edge [color="#A8B0BA"];
+    rb -> z_rand;
+    p_rng -> z_rand;
+    p_net -> z_net;
+    // The application and harness also reach the platform directly (UART,
+    // kernel, DWT, SCB, GPIO); those links are named inside their boxes
+    // rather than drawn, since they cross every layer.
+    hal -> hw_dwt;
+    z_uart -> hw_uart;
+    z_rand -> hw_rng;
+    z_gpio -> hw_gpio;
+    z_net -> hw_eth;
+
+    // Keep the layers stacked top to bottom.
+    edge [style=invis];
+    shared -> z_kernel;
+    shared -> z_uart;
+    rbkat -> z_gpio;
+    hal -> z_net;
+    z_kernel -> hw_scb;
+
+    { rank=same; main; command; fault; }
+    { rank=same; contract; bench; stats; }
+    { rank=same; p_pqm4; p_wolf; p_classic; p_rng; p_net; kat_pqc; kat_classic; }
+    { rank=same; registry; wolfcrypt; mbedtls; }
+    { rank=same; shared; rb; rbkat; hal; }
+    { rank=same; z_kernel; z_uart; z_gpio; z_rand; z_net; }
+    { rank=same; hw_dwt; hw_scb; hw_uart; hw_rng; hw_gpio; hw_eth; }
+}

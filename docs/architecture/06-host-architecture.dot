@@ -1,0 +1,102 @@
+// 06 - Host application: two front ends over one Qt-free engine.
+// Rule: no Qt in pqbench/, no measurement logic in gui/.
+// Render: python docs/architecture/render.py
+digraph host_architecture {
+    graph [fontname="Helvetica", fontsize=12, rankdir=TB,
+           bgcolor="white", pad=0.3, nodesep=0.28, ranksep=0.55, newrank=true,
+           compound=true,
+           label=<<B>Host application - host/</B>>, labelloc=t];
+    node  [fontname="Helvetica", fontsize=10, shape=box,
+           style="rounded,filled", penwidth=1.2, margin="0.12,0.05",
+           fillcolor="#F3ECFA", color="#7B4BA8"];
+    edge  [fontname="Helvetica", fontsize=9, color="#555555",
+           arrowsize=0.7];
+
+    subgraph cluster_gui {
+        label=<<B>Desktop app</B>  gui/ (PySide6)  -  pq_bench_gui.py>; labeljust=l;
+        style="rounded,filled"; fillcolor="#FBF9FD"; color="#7B4BA8";
+
+        pages [label=<<B>pages/</B><BR/><FONT POINT-SIZE="9">Home  Firmware  Verify  Measure  Results<BR/>Console  Transport server  Settings</FONT>>];
+        tasks [label=<<B>tasks.py</B><BR/><FONT POINT-SIZE="9">one background job at a time,<BR/>Qt signals back to the UI</FONT>>];
+        gstate [label=<<B>state.py, results_model.py</B><BR/><FONT POINT-SIZE="9">app state, table models</FONT>>];
+    }
+
+    cli [label=<<B>CLI</B>  pq_bench.py<BR/><FONT POINT-SIZE="9">doctor images cells build verify<BR/>measure runs report serve</FONT>>,
+         fillcolor="#E6D9F5"];
+
+    subgraph cluster_engine {
+        label=<<B>pqbench engine</B>  (no Qt, unit-tested in host/tests)>; labeljust=l;
+        style="rounded,filled"; fillcolor="#FBF9FD"; color="#7B4BA8"; penwidth=1.6;
+
+        subgraph cluster_orch {
+            label=<<B>orchestration</B>>; labeljust=l; style="rounded,dashed"; color="#B9A3D3";
+            runner [label=<<B>runner.py</B><BR/><FONT POINT-SIZE="9">TestRunner: RunPlan -&gt; RunOutcome<BR/>plan_commands, parse_rows</FONT>>,
+                    fillcolor="#E6D9F5", penwidth=1.8];
+            kat [label=<<B>kat.py</B><BR/><FONT POINT-SIZE="9">flash kat image, per-field verdicts</FONT>>,
+                 fillcolor="#E6D9F5"];
+        }
+
+        subgraph cluster_board_io {
+            label=<<B>board I/O</B>>; labeljust=l; style="rounded,dashed"; color="#B9A3D3";
+            device [label=<<B>device.py</B><BR/><FONT POINT-SIZE="9">west build / flash, live output</FONT>>];
+            session [label=<<B>session.py</B><BR/><FONT POINT-SIZE="9">BoardSession: serial, CMD / ID / command,<BR/>=== done ===, FAULT detection, transcript</FONT>>];
+            power [label=<<B>power.py</B><BR/><FONT POINT-SIZE="9">PowerController (Null now, PPK2 later)</FONT>>];
+            server [label=<<B>server.py</B><BR/><FONT POINT-SIZE="9">TCP echo server</FONT>>];
+        }
+
+        subgraph cluster_env {
+            label=<<B>environment</B>>; labeljust=l; style="rounded,dashed"; color="#B9A3D3";
+            workspace [label=<<B>workspace.py</B><BR/><FONT POINT-SIZE="9">find the checkout / west topdir</FONT>>];
+            toolchain [label=<<B>toolchain.py</B><BR/><FONT POINT-SIZE="9">west, SDK, ST-LINK port, local IP</FONT>>];
+            catalog [label=<<B>catalog.py</B><BR/><FONT POINT-SIZE="9">images, providers, schemes, ops, sizes</FONT>>];
+        }
+
+        subgraph cluster_data {
+            label=<<B>results and analysis</B>>; labeljust=l; style="rounded,dashed"; color="#B9A3D3";
+            metrics [label=<<B>metrics.py</B><BR/><FONT POINT-SIZE="9">OpResult row model, CSV / JSON</FONT>>];
+            footprint [label=<<B>footprint.py</B><BR/><FONT POINT-SIZE="9">flash / RAM per library from zephyr.map</FONT>>];
+            store [label=<<B>results_store.py</B><BR/><FONT POINT-SIZE="9">browse and load past runs</FONT>>];
+            report [label=<<B>report.py</B><BR/><FONT POINT-SIZE="9">report.md, tables/</FONT>>];
+            figures [label=<<B>figures.py</B><BR/><FONT POINT-SIZE="9">matplotlib charts</FONT>>];
+        }
+    }
+
+    // external things
+    images [label=<<B>images.json</B>>, shape=note, style=filled, fillcolor="#FFFBE6", color="#B59B2F"];
+    westx  [label=<<B>west / OpenOCD</B>>, fillcolor="#F2F2F2", color="#7A7A7A", style="rounded,filled,dashed"];
+    board  [label=<<B>NUCLEO-H753ZI</B><BR/><FONT POINT-SIZE="9">ST-LINK VCP</FONT>>, fillcolor="#FBE3C6", color="#C27C1E"];
+    rundir [label=<<B>results/&lt;stamp&gt;[-label]/</B><BR/><FONT POINT-SIZE="9">provenance.json, primitives.csv/.json,<BR/>footprint.csv, *.log, *.map, *.config,<BR/>problems.txt, report.md, tables/, figures/</FONT>>,
+            shape=folder, style=filled, fillcolor="#FFFBE6", color="#B59B2F"];
+
+    pages -> tasks;
+    pages -> gstate [arrowhead=none, style=dotted];
+    tasks -> runner [lhead=cluster_engine, label="same calls as the CLI"];
+    cli -> runner   [lhead=cluster_engine];
+
+    runner -> device;
+    runner -> session;
+    runner -> power;
+    runner -> footprint;
+    runner -> metrics;
+    runner -> catalog;
+    kat -> device;
+    kat -> session;
+    report -> figures;
+    report -> store;
+    store -> metrics;
+    device -> toolchain;
+    toolchain -> workspace;
+    catalog -> images;
+
+    device -> westx;
+    session -> board [dir=both, color="#2F6DB5", label="serial"];
+    server -> board  [dir=both, style=dashed, label="TCP"];
+    metrics -> rundir;
+    footprint -> rundir;
+    report -> rundir;
+
+    // Front ends on top, external systems at the bottom, engine between.
+    { rank=same; pages; cli; }
+    { rank=same; images; westx; board; rundir; }
+    workspace -> images [style=invis];
+}

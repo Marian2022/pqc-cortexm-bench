@@ -1,0 +1,2 @@
+# Firmware sources linked into test_handshake_wire.c (repo-relative).
+src/handshake_wire.c
